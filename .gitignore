@@ -1,6 +1,7 @@
 .env
 /data/
 /calcnt
+/calcnt.log
 
 # Personal test photos
 *.jpg

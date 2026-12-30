@@ -11,7 +11,7 @@ Telegram -> bot -> tracker -> parser (agy, Gemini)
 
 1. Install `agy` and sign in: `agy login`
 2. `cp .env.example .env` and add the token from @BotFather
-3. `go build ./cmd/calcnt && ./calcnt`
+3. `deploy/run.sh`, or to survive logout: `nohup deploy/run.sh >> calcnt.log 2>&1 &`
 4. Message the bot, put the ID it replies with in `ALLOWED_USERS`, restart
 
 Run one copy per token; Telegram refuses a second one.
