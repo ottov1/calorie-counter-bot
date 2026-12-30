@@ -3,8 +3,10 @@ package tracker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -287,8 +289,14 @@ func TestSavedLabels(t *testing.T) {
 	tomorrow := noon.AddDate(0, 0, 1)
 
 	f.scan(alice, noon, "Солети", 300)
-	newest := f.scan(alice, noon, "СОЛЕТИ", 370)
+	f.scan(alice, noon, "СОЛЕТИ", 370)
 	f.scan(alice, noon, food.Unnamed, 500)
+
+	labels, err := f.tracker.Labels(ctx, alice)
+	if err != nil || len(labels) != 1 || labels[0].KcalPer100g != 370 {
+		t.Fatalf("labels = %+v, err = %v, want only the newest named one", labels, err)
+	}
+	newest := labels[0]
 
 	// The model only names the food; wrong numbers from it are overwritten.
 	reuse := food.Change{Action: food.ActionAdd, FoodID: newest.ID, EatenGrams: 60, KcalPer100g: 999}
@@ -311,15 +319,93 @@ func TestSavedLabels(t *testing.T) {
 	}
 }
 
-func TestDeletingForgetsLabel(t *testing.T) {
-	f := setup(t)
-	e := f.scan(alice, noon, "Солети", 370)
-	f.say(alice, noon, food.Change{Action: food.ActionDelete, EntryID: e.ID})
+// labels returns "name kcal" of each remembered label.
+func (f *fixture) labels(user int64) string {
+	f.Helper()
 
-	f.say(alice, noon)
-	if got := f.parser.last.Saved; len(got) != 0 {
-		t.Errorf("saved = %+v", got)
+	list, err := f.tracker.Labels(context.Background(), user)
+	if err != nil {
+		f.Fatal(err)
 	}
+
+	var names []string
+	for _, l := range list {
+		names = append(names, fmt.Sprintf("%s %.0f", l.Name, l.KcalPer100g))
+	}
+
+	return strings.Join(names, ", ")
+}
+
+func TestLabelOutlivesFood(t *testing.T) {
+	edit := func(e food.Entry, c food.Change) food.Change {
+		c.Action, c.EntryID = food.ActionEdit, e.ID
+		return c
+	}
+	tests := []struct {
+		name string
+		do   func(f *fixture, e food.Entry)
+		want string
+	}{
+		{"delete", func(f *fixture, e food.Entry) {
+			out := f.say(alice, noon, food.Change{Action: food.ActionDelete, EntryID: e.ID})
+			if !out.Deleted[0].LabelKept {
+				f.Error("reply doesn't say the label was kept")
+			}
+		}, "Солети 370"},
+		{"rename", func(f *fixture, e food.Entry) { f.say(alice, noon, edit(e, food.Change{Name: "Grissini"})) }, "Grissini 370"},
+		{"fix values", func(f *fixture, e food.Entry) {
+			f.say(alice, noon, edit(e, food.Change{KcalPer100g: 350, ProteinPer100g: 10}))
+		}, "Солети 350"},
+		{"different food", func(f *fixture, e food.Entry) {
+			f.say(alice, noon, edit(e, food.Change{Name: "Pretzels", KcalPer100g: 380, Source: food.SourceEstimate}))
+		}, "Солети 370"},
+		{"rename after newer photo", func(f *fixture, e food.Entry) {
+			f.scan(alice, noon, "солети", 400)
+			f.say(alice, noon, edit(e, food.Change{Name: "Grissini"}))
+		}, "солети 400, Grissini 370"},
+		{"amount after forgetting", func(f *fixture, e food.Entry) {
+			if _, _, err := f.tracker.Forget(context.Background(), alice, food.MessageRef{ChatID: alice, MessageID: 500}, []int{1}); err != nil {
+				f.Fatal(err)
+			}
+			f.say(alice, noon, edit(e, food.Change{EatenGrams: 40}))
+		}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := setup(t)
+			tt.do(f, f.scan(alice, noon, "Солети", 370))
+			if got := f.labels(alice); got != tt.want {
+				t.Errorf("labels = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestForget(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	for _, name := range []string{"A", "B", "C"} {
+		f.scan(alice, noon, name, 100)
+	}
+	f.scan(bob, noon, "Bob's", 100)
+
+	ref := food.MessageRef{ChatID: alice, MessageID: 500}
+	if _, _, err := f.tracker.Forget(ctx, alice, ref, []int{1, 4}); !errors.Is(err, ErrNoSuchNumber) {
+		t.Errorf("err = %v, want ErrNoSuchNumber", err)
+	}
+
+	gone, left, err := f.tracker.Forget(ctx, alice, ref, []int{2})
+	if err != nil || len(gone) != 1 || gone[0].Name != "B" || len(left) != 2 {
+		t.Fatalf("gone = %+v, left = %+v, err = %v", gone, left, err)
+	}
+	if _, _, err := f.tracker.Forget(ctx, alice, ref, []int{1}); !errors.Is(err, ErrProcessed) {
+		t.Errorf("redelivered: err = %v, want ErrProcessed", err)
+	}
+
+	if a, b := f.labels(alice), f.labels(bob); a != "A 100, C 100" || b != "Bob's 100" {
+		t.Errorf("labels: alice %q, bob %q", a, b)
+	}
+	f.wantTotals(f.say(alice, noon).Day, 300, 30) // the food stays
 }
 
 func TestLabelNeedsPhoto(t *testing.T) {

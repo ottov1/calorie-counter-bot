@@ -65,11 +65,17 @@ type Message struct {
 type Outcome struct {
 	Added     []food.Entry
 	Edited    []food.Entry
-	Deleted   []food.Entry
+	Deleted   []Removed
 	Questions []string
 	Dropped   []string // names from an earlier question that was never answered
 	Note      string
 	Day       Day
+}
+
+// Removed is a deleted entry. The label it came from outlives it.
+type Removed struct {
+	Name      string
+	LabelKept bool
 }
 
 // Day is a user's tab for one day.
@@ -116,7 +122,7 @@ func (t *Tracker) open(ctx context.Context, userID int64, at time.Time) (tab, er
 		return tab{}, err
 	}
 
-	saved, err := t.store.SavedFoods(ctx, userID, maxSavedFoods)
+	saved, err := t.store.Labels(ctx, userID)
 	if err != nil {
 		return tab{}, err
 	}
@@ -150,7 +156,7 @@ func (t *Tracker) Handle(ctx context.Context, m Message) (Outcome, error) {
 		Text:    m.Text,
 		Photo:   m.Photo,
 		Entries: tb.entries,
-		Saved:   tb.saved,
+		Saved:   tb.saved[max(0, len(tb.saved)-maxSavedFoods):], // the newest
 		Pending: tb.pending,
 		ReplyTo: replyTo,
 	})
@@ -220,9 +226,49 @@ func (t *Tracker) Today(ctx context.Context, userID int64, at time.Time) (Day, e
 	return newDay(tb.entries, tb.user.Targets), err
 }
 
-// Labels returns the foods whose label is remembered, newest first.
+// Labels returns the foods whose label is remembered, oldest first.
 func (t *Tracker) Labels(ctx context.Context, userID int64) ([]food.Saved, error) {
-	return t.store.SavedFoods(ctx, userID, maxSavedFoods)
+	return t.store.Labels(ctx, userID)
+}
+
+// Forget removes labels by their place in the list, starting at 1. Food that was
+// already logged with them stays. It returns the removed and the remaining labels.
+func (t *Tracker) Forget(ctx context.Context, userID int64, ref food.MessageRef, numbers []int) (gone, left []food.Saved, err error) {
+	labels, err := t.store.Labels(ctx, userID)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	gone, err = pick(labels, numbers)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	c := &store.Commit{UserID: userID, Message: ref}
+	for _, l := range gone {
+		c.Forgot = append(c.Forgot, l.ID)
+	}
+	if err := t.store.Save(ctx, c); err != nil {
+		return nil, nil, err
+	}
+
+	return gone, slices.DeleteFunc(labels, func(l food.Saved) bool { return slices.Contains(gone, l) }), nil
+}
+
+// pick returns the items at these places, starting at 1. One wrong number is an error.
+func pick[T any](items []T, numbers []int) ([]T, error) {
+	// "/delete 3 3" means one entry.
+	numbers = slices.Compact(slices.Sorted(slices.Values(numbers)))
+
+	picked := make([]T, 0, len(numbers))
+	for _, n := range numbers {
+		if n < 1 || n > len(items) {
+			return nil, ErrNoSuchNumber
+		}
+		picked = append(picked, items[n-1])
+	}
+
+	return picked, nil
 }
 
 // Undo removes today's latest entry.
@@ -249,15 +295,14 @@ func (t *Tracker) Delete(ctx context.Context, userID int64, ref food.MessageRef,
 		return Outcome{}, err
 	}
 
-	// "/delete 3 3" means one entry.
-	numbers = slices.Compact(slices.Sorted(slices.Values(numbers)))
+	entries, err := pick(tb.entries, numbers)
+	if err != nil {
+		return Outcome{}, err
+	}
 
-	remove := make([]food.Change, 0, len(numbers))
-	for _, n := range numbers {
-		if n < 1 || n > len(tb.entries) {
-			return Outcome{}, ErrNoSuchNumber
-		}
-		remove = append(remove, food.Change{Action: food.ActionDelete, EntryID: tb.entries[n-1].ID})
+	remove := make([]food.Change, 0, len(entries))
+	for _, e := range entries {
+		remove = append(remove, food.Change{Action: food.ActionDelete, EntryID: e.ID})
 	}
 
 	return t.apply(ctx, tb, remove, &store.Commit{Message: ref}, "")
@@ -316,6 +361,7 @@ func (t *Tracker) apply(ctx context.Context, tb tab, changes []food.Change, c *s
 	for _, e := range r.deleted {
 		c.Deleted = append(c.Deleted, e.ID)
 	}
+	c.Learned, c.Forgot = labelChanges(tb, r)
 	if r.targets != tb.user.Targets {
 		c.Targets = &r.targets
 	}
@@ -327,7 +373,7 @@ func (t *Tracker) apply(ctx context.Context, tb tab, changes []food.Change, c *s
 		return Outcome{}, err
 	}
 
-	out := Outcome{Added: c.Added, Edited: c.Edited, Deleted: r.deleted}
+	out := Outcome{Added: c.Added, Edited: c.Edited, Deleted: removed(tb.saved, r.deleted)}
 	for _, o := range r.open {
 		out.Questions = append(out.Questions, o.Question)
 	}

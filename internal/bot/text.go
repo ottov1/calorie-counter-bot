@@ -24,6 +24,7 @@ To fix something, just write it: "i ate half of it", "it was 40g", "delete the e
 /delete 3 – remove entry 3 of that list
 /undo – remove the latest entry
 /labels – labels I remember
+/forget 2 – forget label 2 of that list
 /target 1800 100 – daily kcal and protein
 /timezone Europe/Stockholm
 
@@ -38,6 +39,7 @@ A new day starts at 02:00.`
 	textUnknownCommand = "Unknown command. Try /help."
 	textDeleteUsage    = "Usage: /delete 3, or /delete 3 5 for several"
 	textNoLabels       = "No labels yet. Send a photo of a nutrition label and I'll remember it."
+	textForgetUsage    = "Usage: /forget 2, or /forget 2 4 for several"
 	textTargetUsage    = "Usage: /target 1800 100 (kcal, then grams of protein)"
 	textTimezoneUsage  = "Usage: /timezone Europe/Stockholm"
 
@@ -51,7 +53,7 @@ A new day starts at 02:00.`
 var errorTexts = map[error]string{
 	tracker.ErrOtherDay:      "That entry is from another day. I can only change today's.",
 	tracker.ErrNothingToUndo: "Nothing logged today.",
-	tracker.ErrNoSuchNumber:  "There is no entry with that number, nothing was removed. See /today.",
+	tracker.ErrNoSuchNumber:  "That number is not in the list, nothing was removed. See /today or /labels.",
 	tracker.ErrBadTimezone:   "I don't know that timezone. " + textTimezoneUsage,
 	tracker.ErrBadTargets:    "Those goals look wrong. " + textTargetUsage,
 }
@@ -124,7 +126,14 @@ func deletedText(o tracker.Outcome) string {
 	return strings.Join(lines, "\n") + "\n\n" + dayText(o.Day)
 }
 
-func removedText(e food.Entry) string { return "− " + e.Name + " removed" }
+func removedText(e tracker.Removed) string {
+	text := "− " + e.Name + " removed"
+	if e.LabelKept {
+		text += " (label kept, see /labels)"
+	}
+
+	return text
+}
 
 // dayText numbers the entries for /delete.
 func dayText(d tracker.Day) string {
@@ -140,15 +149,25 @@ func dayText(d tracker.Day) string {
 	return strings.Join(lines, "\n") + "\n\n" + summaryText(d)
 }
 
-// labelsText has no numbers: /delete counts today's list, not this one.
+// forgottenText shows the list again, because the numbers have shifted.
+func forgottenText(gone, left []food.Saved) string {
+	lines := make([]string, 0, len(gone))
+	for _, l := range gone {
+		lines = append(lines, "− "+l.Name+" label forgotten")
+	}
+
+	return strings.Join(lines, "\n") + "\n\n" + labelsText(left)
+}
+
+// labelsText numbers the labels for /forget.
 func labelsText(labels []food.Saved) string {
 	if len(labels) == 0 {
 		return textNoLabels
 	}
 
 	lines := []string{"Remembered labels, per 100g:"}
-	for _, l := range labels {
-		lines = append(lines, fmt.Sprintf("• %s: %s kcal, %sg protein", l.Name, number(l.KcalPer100g), number(l.ProteinPer100g)))
+	for i, l := range labels {
+		lines = append(lines, fmt.Sprintf("%d. %s: %s kcal, %sg protein", i+1, l.Name, number(l.KcalPer100g), number(l.ProteinPer100g)))
 	}
 
 	return strings.Join(lines, "\n")

@@ -163,6 +163,18 @@ func TestLive(t *testing.T) {
 		{"new photo beats saved", Request{Text: "50g солети", Saved: saved}, "label.jpg", func(r Result) bool {
 			return one(r, food.ActionAdd) && r.Changes[0].FoodID == 0 && r.Changes[0].KcalPer100g == 367 && r.Changes[0].Source == food.SourceLabel
 		}},
+		{"new photo keeps saved name", Request{Text: "50g soleti", Saved: saved}, "label.jpg", func(r Result) bool {
+			return one(r, food.ActionAdd) && r.Changes[0].FoodID == 0 && r.Changes[0].Name == "Солети" && r.Changes[0].KcalPer100g == 367
+		}},
+		{"other flavour is new", Request{Text: "50g skyr blueberry", Saved: saved}, "label.jpg", func(r Result) bool {
+			return one(r, food.ActionAdd) && r.Changes[0].FoodID == 0 && strings.Contains(strings.ToLower(r.Changes[0].Name), "blueberry")
+		}},
+		{"unnamed photo stays unnamed", Request{Text: "50g", Saved: saved}, "label.jpg", func(r Result) bool {
+			return one(r, food.ActionAdd) && r.Changes[0].Name == food.Unnamed
+		}},
+		{"forget label", Request{Text: "forget the soleti label", Entries: []food.Entry{soleti, pizza}, Saved: saved}, "", func(r Result) bool {
+			return len(r.Changes) == 0 && strings.Contains(r.Note, "/forget")
+		}},
 		{"label", Request{Text: "50g"}, "label.jpg", func(r Result) bool {
 			c := r.Changes
 			return one(r, food.ActionAdd) && c[0].KcalPer100g == 367 && c[0].ProteinPer100g == 54 && eaten(c[0]) == 50 && c[0].Source == food.SourceLabel && c[0].Name == food.Unnamed

@@ -29,6 +29,6 @@
       }
     },
     "answer": {"type": "string", "enum": ["no_question", "answered", "not_answered"]},
-    "note": {"type": "string", "description": "short remark for the user, only if a stated size clearly contradicts the photo"}
+    "note": {"type": "string", "description": "short remark for the user, only if a stated size clearly contradicts the photo or they want to forget a label"}
   }
 }

@@ -35,8 +35,8 @@ Service files are in `deploy/`. Adjust the paths first.
 
 - A day starts at 02:00 in the user's timezone. Corrections only reach the current day.
 - Photos go to Google through `agy`. The local copies are deleted after each message, including the one `agy conversations clean` leaves behind.
-- Label values are remembered by name, per user. The newest photo wins; deleting the entry forgets it.
-- `/delete 3` removes entry 3 of the `/today` list. `/labels` lists the remembered labels.
+- Label values are remembered by name, per user. The newest photo wins. Deleting the food keeps the label; `/forget 2` removes label 2 of the `/labels` list.
+- `/delete 3` removes entry 3 of the `/today` list.
 - `/undo` removes the latest entry; it does not revert a correction.
 
 ## Test

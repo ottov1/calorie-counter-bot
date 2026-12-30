@@ -22,7 +22,7 @@ const Unnamed = "Unnamed"
 
 // Saved is a food whose label the user photographed before.
 type Saved struct {
-	ID             int64 // the entry that holds the label values
+	ID             int64
 	Name           string
 	KcalPer100g    float64
 	ProteinPer100g float64

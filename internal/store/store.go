@@ -42,6 +42,17 @@ CREATE TABLE IF NOT EXISTS entries (
 );
 CREATE INDEX IF NOT EXISTS entries_by_day ON entries (user_id, day);
 
+-- Values read from label photos, one per name.
+CREATE TABLE IF NOT EXISTS labels (
+	id               INTEGER PRIMARY KEY AUTOINCREMENT,
+	user_id          INTEGER NOT NULL REFERENCES users(id),
+	name             TEXT NOT NULL,
+	name_key         TEXT NOT NULL, -- lowercase; SQLite can't do that for "Солети"
+	kcal_per_100g    REAL NOT NULL,
+	protein_per_100g REAL NOT NULL,
+	UNIQUE (user_id, name_key)
+);
+
 -- Saved messages, so a redelivered one is not counted twice.
 CREATE TABLE IF NOT EXISTS processed (
 	chat_id    INTEGER NOT NULL,
@@ -77,11 +88,18 @@ func Open(path string) (*Store, error) {
 	// One connection serializes writers, so SQLite never reports "locked".
 	db.SetMaxOpenConns(1)
 
-	if _, err := db.Exec(schema); err != nil {
-		return nil, errors.Join(fmt.Errorf("create schema: %w", err), db.Close())
+	s := &Store{db: db}
+	err = s.inTx(context.Background(), func(tx *sql.Tx) error {
+		if _, err := tx.Exec(schema); err != nil {
+			return err
+		}
+		return migrate(tx)
+	})
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("prepare database: %w", err), db.Close())
 	}
 
-	return &Store{db: db}, nil
+	return s, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -164,36 +182,25 @@ func (s *Store) Entries(ctx context.Context, userID int64, day string) ([]food.E
 	return entries, rows.Err()
 }
 
-// SavedFoods returns the foods whose label the user photographed, newest first.
-// The newest label of a name wins. Deleting an entry also forgets its label.
-func (s *Store) SavedFoods(ctx context.Context, userID int64, limit int) ([]food.Saved, error) {
+// Labels returns the foods whose label the user photographed, oldest first.
+func (s *Store) Labels(ctx context.Context, userID int64) ([]food.Saved, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, name, kcal_per_100g, protein_per_100g FROM entries
-		WHERE user_id = ? AND source = ? AND name <> ? ORDER BY id DESC`, userID, food.SourceLabel, food.Unnamed)
+		SELECT id, name, kcal_per_100g, protein_per_100g FROM labels WHERE user_id = ? ORDER BY id`, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	// Compare names here: SQLite only lowercases ASCII, not "Солети".
-	seen := map[string]struct{}{}
-	var foods []food.Saved
-
-	for len(foods) < limit && rows.Next() {
-		var f food.Saved
-		if err := rows.Scan(&f.ID, &f.Name, &f.KcalPer100g, &f.ProteinPer100g); err != nil {
+	var labels []food.Saved
+	for rows.Next() {
+		var l food.Saved
+		if err := rows.Scan(&l.ID, &l.Name, &l.KcalPer100g, &l.ProteinPer100g); err != nil {
 			return nil, err
 		}
-
-		key := strings.ToLower(f.Name)
-		if _, older := seen[key]; older {
-			continue
-		}
-		seen[key] = struct{}{}
-		foods = append(foods, f)
+		labels = append(labels, l)
 	}
 
-	return foods, rows.Err()
+	return labels, rows.Err()
 }
 
 // Processed reports whether the message was already saved.
@@ -262,6 +269,8 @@ type Commit struct {
 	Added   []food.Entry
 	Edited  []food.Entry
 	Deleted []int64
+	Learned []food.Saved // labels to remember; an existing name is overwritten
+	Forgot  []int64      // label IDs
 	Targets *food.Targets
 	Pending *food.Pending // the new open question, if any
 }
@@ -275,6 +284,10 @@ func (s *Store) Save(ctx context.Context, c *Commit) error {
 		}
 
 		if err := saveEntries(ctx, tx, c); err != nil {
+			return err
+		}
+
+		if err := saveLabels(ctx, tx, c); err != nil {
 			return err
 		}
 
@@ -344,6 +357,30 @@ func saveEntries(ctx context.Context, tx *sql.Tx, c *Commit) error {
 
 	return link(ctx, tx, c.Message, touched)
 }
+
+func saveLabels(ctx context.Context, tx *sql.Tx, c *Commit) error {
+	for _, id := range c.Forgot {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM labels WHERE id = ? AND user_id = ?`, id, c.UserID); err != nil {
+			return err
+		}
+	}
+
+	for _, l := range c.Learned {
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO labels (user_id, name, name_key, kcal_per_100g, protein_per_100g) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT (user_id, name_key) DO UPDATE SET
+				name = excluded.name, kcal_per_100g = excluded.kcal_per_100g, protein_per_100g = excluded.protein_per_100g`,
+			c.UserID, l.Name, nameKey(l.Name), l.KcalPer100g, l.ProteinPer100g)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// nameKey makes "Солети" and "СОЛЕТИ" the same label.
+func nameKey(name string) string { return strings.ToLower(name) }
 
 // savePending replaces the user's open question with the new one, if any.
 func savePending(ctx context.Context, tx *sql.Tx, c *Commit) error {

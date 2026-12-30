@@ -193,8 +193,11 @@ func TestCommands(t *testing.T) {
 		"/undo":               "Nothing logged today.",
 		"/delete":             textDeleteUsage,
 		"/delete cheese":      textDeleteUsage,
-		"/delete 1":           "There is no entry with that number",
+		"/delete 1":           "That number is not in the list",
 		"/labels":             textNoLabels,
+		"/forget":             textForgetUsage,
+		"/forget cheese":      textForgetUsage,
+		"/forget 1":           "That number is not in the list",
 		"/target 2000 120":    "0/2000 kcal (2000 left)",
 		"/target":             textTargetUsage,
 		"/target 0 0":         "Those goals look wrong",
@@ -241,8 +244,18 @@ func TestLabelList(t *testing.T) {
 	b.onMessage(context.Background(), m)
 
 	b.onMessage(context.Background(), message(2, owner, "/labels"))
-	if want := "Remembered labels, per 100g:\n• Cheese: 402 kcal, 25g protein"; tg.last().text != want {
+	if want := "Remembered labels, per 100g:\n1. Cheese: 402 kcal, 25g protein"; tg.last().text != want {
 		t.Errorf("labels = %q", tg.last().text)
+	}
+
+	b.onMessage(context.Background(), message(3, owner, "/undo"))
+	if want := "− Cheese removed (label kept, see /labels)\n"; !strings.HasPrefix(tg.last().text, want) {
+		t.Errorf("undo = %q", tg.last().text)
+	}
+
+	b.onMessage(context.Background(), message(4, owner, "/forget 1"))
+	if want := "− Cheese label forgotten\n\n" + textNoLabels; tg.last().text != want {
+		t.Errorf("forget = %q", tg.last().text)
 	}
 }
 

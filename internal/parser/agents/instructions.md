@@ -22,7 +22,8 @@ If `photo_path` is set, read that image first. Never guess values you can't read
 - Match the same product across spelling, language and alphabet: "soleti" is "Солети".
 - A generic word is not a match for a specific product: "cheese" is not "Philadelphia Light". Use an estimate.
 - If two saved foods fit equally well, ask which one in `question`, without `food_id`.
-- A new label photo always beats `saved_foods`: use the values in the photo.
+- A new label photo always beats `saved_foods`: use the values in the photo, without `food_id`. If it is clearly the same product as a saved one, including its flavour and variant, copy that `name` exactly.
+- You can't delete a saved food. If the user wants to forget a label, return no changes and set `note` to: Use /labels, then /forget with its number.
 
 ## Corrections: `edit`, `delete`
 - An amount or share without a food ("40 grams", "i ate half of it"), or "no, ...", corrects an existing entry.

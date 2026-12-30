@@ -15,6 +15,7 @@ const (
 	cmdToday    = "today"
 	cmdDelete   = "delete"
 	cmdLabels   = "labels"
+	cmdForget   = "forget"
 	cmdUndo     = "undo"
 	cmdTarget   = "target"
 	cmdTimezone = "timezone"
@@ -27,6 +28,7 @@ func Commands() []telegram.Command {
 		{Name: cmdDelete, Description: "Remove entries by number, e.g. /delete 3"},
 		{Name: cmdUndo, Description: "Remove the latest entry"},
 		{Name: cmdLabels, Description: "Show remembered labels"},
+		{Name: cmdForget, Description: "Forget labels by number, e.g. /forget 2"},
 		{Name: cmdTarget, Description: "Set daily goals, e.g. /target 1800 100"},
 		{Name: cmdTimezone, Description: "Set timezone, e.g. /timezone Europe/Stockholm"},
 		{Name: cmdHelp, Description: "How this works"},
@@ -55,6 +57,8 @@ func (b *Bot) onCommand(ctx context.Context, m telegram.Message, name string, ar
 		text, err = b.delete(ctx, m, args)
 	case cmdLabels:
 		text, err = b.labels(ctx, m)
+	case cmdForget:
+		text, err = b.forget(ctx, m, args)
 	case cmdUndo:
 		text, err = b.undo(ctx, m)
 	case cmdTarget:
@@ -87,22 +91,47 @@ func (b *Bot) delete(ctx context.Context, m telegram.Message, args []string) (st
 		return textDeleteUsage + "\n\n" + dayText(day), err
 	}
 
-	numbers := make([]int, 0, len(args))
-	for _, arg := range args {
-		n, err := strconv.Atoi(strings.Trim(arg, ",."))
-		if err != nil {
-			return textDeleteUsage, nil
-		}
-		numbers = append(numbers, n)
+	numbers, ok := parseNumbers(args)
+	if !ok {
+		return textDeleteUsage, nil
 	}
 
 	out, err := b.tracker.Delete(ctx, m.From.ID, refOf(m), m.SentAt(), numbers)
 	return deletedText(out), err
 }
 
+// parseNumbers reads "3 5" and "3, 5".
+func parseNumbers(args []string) (numbers []int, ok bool) {
+	for _, arg := range args {
+		n, err := strconv.Atoi(strings.Trim(arg, ",."))
+		if err != nil {
+			return nil, false
+		}
+		numbers = append(numbers, n)
+	}
+
+	return numbers, true
+}
+
 func (b *Bot) labels(ctx context.Context, m telegram.Message) (string, error) {
 	labels, err := b.tracker.Labels(ctx, m.From.ID)
 	return labelsText(labels), err
+}
+
+// forget handles "/forget 2" and "/forget 2 4". Without numbers it shows the list.
+func (b *Bot) forget(ctx context.Context, m telegram.Message, args []string) (string, error) {
+	if len(args) == 0 {
+		list, err := b.labels(ctx, m)
+		return textForgetUsage + "\n\n" + list, err
+	}
+
+	numbers, ok := parseNumbers(args)
+	if !ok {
+		return textForgetUsage, nil
+	}
+
+	gone, left, err := b.tracker.Forget(ctx, m.From.ID, refOf(m), numbers)
+	return forgottenText(gone, left), err
 }
 
 func (b *Bot) undo(ctx context.Context, m telegram.Message) (string, error) {
