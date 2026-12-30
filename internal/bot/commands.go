@@ -17,6 +17,7 @@ const (
 	cmdLabels   = "labels"
 	cmdForget   = "forget"
 	cmdUndo     = "undo"
+	cmdWeight   = "weight"
 	cmdTarget   = "target"
 	cmdTimezone = "timezone"
 )
@@ -29,6 +30,7 @@ func Commands() []telegram.Command {
 		{Name: cmdUndo, Description: "Remove the latest entry"},
 		{Name: cmdLabels, Description: "Show remembered labels"},
 		{Name: cmdForget, Description: "Forget labels by number, e.g. /forget 2"},
+		{Name: cmdWeight, Description: "Show the weight trend, or save it: /weight 78.3"},
 		{Name: cmdTarget, Description: "Set daily goals, e.g. /target 1800 100"},
 		{Name: cmdTimezone, Description: "Set timezone, e.g. /timezone Europe/Stockholm"},
 		{Name: cmdHelp, Description: "How this works"},
@@ -61,6 +63,8 @@ func (b *Bot) onCommand(ctx context.Context, m telegram.Message, name string, ar
 		text, err = b.forget(ctx, m, args)
 	case cmdUndo:
 		text, err = b.undo(ctx, m)
+	case cmdWeight:
+		text, err = b.weight(ctx, m, args)
 	case cmdTarget:
 		text, err = b.target(ctx, m, args)
 	case cmdTimezone:
@@ -137,6 +141,22 @@ func (b *Bot) forget(ctx context.Context, m telegram.Message, args []string) (st
 func (b *Bot) undo(ctx context.Context, m telegram.Message) (string, error) {
 	out, err := b.tracker.Undo(ctx, m.From.ID, refOf(m), m.SentAt())
 	return outcomeText(out), err
+}
+
+// weight handles "/weight 78.3", "/weight 78,3 kg" and "/weight" for the trend.
+func (b *Bot) weight(ctx context.Context, m telegram.Message, args []string) (string, error) {
+	if len(args) == 0 {
+		trend, err := b.tracker.Trend(ctx, m.From.ID, m.SentAt())
+		return trendText(trend), err
+	}
+
+	value := strings.TrimSuffix(strings.ToLower(strings.Join(args, "")), "kg")
+	kg, err := strconv.ParseFloat(strings.Replace(value, ",", ".", 1), 64)
+	if err != nil {
+		return textWeightUsage, nil
+	}
+
+	return weightText(kg), b.tracker.SetWeight(ctx, m.From.ID, kg, m.SentAt())
 }
 
 func (b *Bot) target(ctx context.Context, m telegram.Message, args []string) (string, error) {

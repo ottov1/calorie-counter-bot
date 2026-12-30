@@ -42,6 +42,14 @@ CREATE TABLE IF NOT EXISTS entries (
 );
 CREATE INDEX IF NOT EXISTS entries_by_day ON entries (user_id, day);
 
+-- Body weight, one per day.
+CREATE TABLE IF NOT EXISTS weights (
+	user_id INTEGER NOT NULL REFERENCES users(id),
+	day     TEXT NOT NULL,
+	kg      REAL NOT NULL,
+	PRIMARY KEY (user_id, day)
+);
+
 -- Values read from label photos, one per name.
 CREATE TABLE IF NOT EXISTS labels (
 	id               INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -160,6 +168,53 @@ func (s *Store) SetTargets(ctx context.Context, userID int64, t food.Targets) er
 	return setTargets(ctx, s.db, userID, t)
 }
 
+// SetWeight saves the weight of a day. The last one wins.
+func (s *Store) SetWeight(ctx context.Context, userID int64, w food.Weight) error {
+	return setWeight(ctx, s.db, userID, w)
+}
+
+// Weights returns the user's weights since a day, oldest first.
+func (s *Store) Weights(ctx context.Context, userID int64, since string) ([]food.Weight, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT day, kg FROM weights WHERE user_id = ? AND day >= ? ORDER BY day`, userID, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var weights []food.Weight
+	for rows.Next() {
+		var w food.Weight
+		if err := rows.Scan(&w.Day, &w.Kg); err != nil {
+			return nil, err
+		}
+		weights = append(weights, w)
+	}
+
+	return weights, rows.Err()
+}
+
+// KcalByDay returns what was eaten on each day since a day. Days without food are missing.
+func (s *Store) KcalByDay(ctx context.Context, userID int64, since string) (map[string]float64, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT day, whole_grams, portion, kcal_per_100g FROM entries WHERE user_id = ? AND day >= ?`, userID, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	kcal := map[string]float64{}
+	for rows.Next() {
+		var day string
+		var e food.Entry
+		if err := rows.Scan(&day, &e.WholeGrams, &e.Portion, &e.KcalPer100g); err != nil {
+			return nil, err
+		}
+		kcal[day] += e.Kcal()
+	}
+
+	return kcal, rows.Err()
+}
+
 // Entries returns the user's entries for a day, oldest first.
 func (s *Store) Entries(ctx context.Context, userID int64, day string) ([]food.Entry, error) {
 	rows, err := s.db.QueryContext(ctx, `
@@ -272,6 +327,7 @@ type Commit struct {
 	Learned []food.Saved // labels to remember; an existing name is overwritten
 	Forgot  []int64      // label IDs
 	Targets *food.Targets
+	WeighIn *food.Weight
 	Pending *food.Pending // the new open question, if any
 }
 
@@ -293,6 +349,12 @@ func (s *Store) Save(ctx context.Context, c *Commit) error {
 
 		if c.Targets != nil {
 			if err := setTargets(ctx, tx, c.UserID, *c.Targets); err != nil {
+				return err
+			}
+		}
+
+		if c.WeighIn != nil {
+			if err := setWeight(ctx, tx, c.UserID, *c.WeighIn); err != nil {
 				return err
 			}
 		}
@@ -419,6 +481,13 @@ type execer interface {
 
 func setTargets(ctx context.Context, db execer, userID int64, t food.Targets) error {
 	_, err := db.ExecContext(ctx, `UPDATE users SET kcal_target = ?, protein_target = ? WHERE id = ?`, t.Kcal, t.Protein, userID)
+	return err
+}
+
+func setWeight(ctx context.Context, db execer, userID int64, w food.Weight) error {
+	_, err := db.ExecContext(ctx, `
+		INSERT INTO weights (user_id, day, kg) VALUES (?, ?, ?) ON CONFLICT (user_id, day) DO UPDATE SET kg = excluded.kg`,
+		userID, w.Day, w.Kg)
 	return err
 }
 

@@ -203,6 +203,11 @@ func TestCommands(t *testing.T) {
 		"/target 0 0":         "Those goals look wrong",
 		"/timezone Mars/Base": "I don't know that timezone",
 		"/timezone@bot UTC":   "Timezone set to UTC.",
+		"/weight":             textNoWeight,
+		"/weight 78,3 kg":     "Weight: 78.3 kg.",
+		"/weight 7":           "That weight looks wrong",
+		"/weight nan":         "That weight looks wrong",
+		"/weight heavy":       textWeightUsage,
 		"/help":               textHelp,
 		"/nope":               textUnknownCommand,
 	}
@@ -233,6 +238,23 @@ func TestNumberedList(t *testing.T) {
 	b.onMessage(ctx, message(4, owner, "/delete 2"))
 	if want := "− Cheese removed\n\n1. " + line + "\nToday: 402/"; !strings.HasPrefix(tg.last().text, want) {
 		t.Errorf("after delete = %q", tg.last().text)
+	}
+}
+
+func TestTrendText(t *testing.T) {
+	change := -0.4
+	tr := &tracker.Trend{Latest: food.Weight{Day: "2026-12-30", Kg: 78.3}, LatestToday: true, WeekKg: 78.62, WeekChange: &change,
+		WeighIns: 20, Days: 27, FoodDays: 19, Burn: &tracker.Burn{Intake: 1840, Kcal: 2283, Margin: 148}}
+	want := "Today: 78.3 kg\n7-day average: 78.6 kg (-0.4 vs the week before)\n\n" +
+		"Eaten: 1840 kcal/day (19 days logged)\nEstimated burn: ~2280 kcal/day (±150)"
+	if got := trendText(tr); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+
+	tr = &tracker.Trend{Latest: food.Weight{Day: "2026-12-20", Kg: 78}, WeighIns: 2, Days: 1, FoodDays: 1}
+	want = "2026-12-20: 78.0 kg\n\nTo estimate your daily burn I need:\n• weigh-ins: 2 of 8\n• days between first and last: 1 of 14\n• days with food logged: 1 of 10"
+	if got := trendText(tr); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
 

@@ -16,6 +16,8 @@ const (
 	maxProteinPer100g = 100
 	maxKcalTarget     = 20_000
 	maxProteinTarget  = 1_000
+	minWeightKg       = 30
+	maxWeightKg       = 300
 )
 
 var errBadChange = errors.New("invalid change")
@@ -27,6 +29,7 @@ type resolved struct {
 	deleted []food.Entry
 	open    []food.Change // need an answer first
 	targets food.Targets
+	weight  float64 // kg, 0 if not stated
 }
 
 // resolve checks the model's changes against today's entries.
@@ -128,6 +131,13 @@ func (r *resolved) add(today []food.Entry, c food.Change) error {
 			return errBadChange
 		}
 		return nil
+
+	case food.ActionWeight:
+		if !validWeight(c.WeightKg) {
+			return ErrBadWeight
+		}
+		r.weight = c.WeightKg
+		return nil
 	}
 
 	return errBadChange
@@ -187,6 +197,8 @@ func validate(e food.Entry) error {
 func validTargets(t food.Targets) bool {
 	return within(t.Kcal, maxKcalTarget) && within(t.Protein, maxProteinTarget)
 }
+
+func validWeight(kg float64) bool { return kg >= minWeightKg && kg <= maxWeightKg }
 
 // within reports whether v is in (0, limit]. NaN is not.
 func within(v, limit float64) bool { return v > 0 && v <= limit }

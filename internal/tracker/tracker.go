@@ -27,6 +27,8 @@ var (
 	ErrBadTimezone = errors.New("unknown timezone")
 	// ErrBadTargets means a target is out of range.
 	ErrBadTargets = errors.New("targets out of range")
+	// ErrBadWeight means a body weight is out of range.
+	ErrBadWeight = errors.New("weight out of range")
 )
 
 // maxSavedFoods limits how many names are sent along with each message.
@@ -69,6 +71,7 @@ type Outcome struct {
 	Questions []string
 	Dropped   []string // names from an earlier question that was never answered
 	Note      string
+	WeightKg  float64 // body weight, 0 if the message had none
 	Day       Day
 }
 
@@ -365,6 +368,9 @@ func (t *Tracker) apply(ctx context.Context, tb tab, changes []food.Change, c *s
 	if r.targets != tb.user.Targets {
 		c.Targets = &r.targets
 	}
+	if r.weight > 0 {
+		c.WeighIn = &food.Weight{Day: tb.day, Kg: r.weight}
+	}
 	if len(r.open) > 0 {
 		c.Pending = &food.Pending{Text: text, Changes: r.open}
 	}
@@ -373,7 +379,7 @@ func (t *Tracker) apply(ctx context.Context, tb tab, changes []food.Change, c *s
 		return Outcome{}, err
 	}
 
-	out := Outcome{Added: c.Added, Edited: c.Edited, Deleted: removed(tb.saved, r.deleted)}
+	out := Outcome{Added: c.Added, Edited: c.Edited, Deleted: removed(tb.saved, r.deleted), WeightKg: r.weight}
 	for _, o := range r.open {
 		out.Questions = append(out.Questions, o.Question)
 	}

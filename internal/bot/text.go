@@ -3,6 +3,7 @@ package bot
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -21,6 +22,7 @@ I remember labels: after one photo, "60g <name>" is enough.
 To fix something, just write it: "i ate half of it", "it was 40g", "delete the eggs". Reply to one of my messages to pick an older entry from today.
 
 /today – food and totals
+/weight – weight trend. To save it, write "weight 78.3 kg"
 /delete 3 – remove entry 3 of that list
 /undo – remove the latest entry
 /labels – labels I remember
@@ -40,6 +42,8 @@ A new day starts at 02:00.`
 	textDeleteUsage    = "Usage: /delete 3, or /delete 3 5 for several"
 	textNoLabels       = "No labels yet. Send a photo of a nutrition label and I'll remember it."
 	textForgetUsage    = "Usage: /forget 2, or /forget 2 4 for several"
+	textWeightUsage    = "Usage: /weight 78.3 (kg), or /weight for the trend"
+	textNoWeight       = `No weight in the last 4 weeks. Send e.g. "weight 78.3 kg".`
 	textTargetUsage    = "Usage: /target 1800 100 (kcal, then grams of protein)"
 	textTimezoneUsage  = "Usage: /timezone Europe/Stockholm"
 
@@ -55,6 +59,7 @@ var errorTexts = map[error]string{
 	tracker.ErrNothingToUndo: "Nothing logged today.",
 	tracker.ErrNoSuchNumber:  "That number is not in the list, nothing was removed. See /today or /labels.",
 	tracker.ErrBadTimezone:   "I don't know that timezone. " + textTimezoneUsage,
+	tracker.ErrBadWeight:     "That weight looks wrong, nothing was saved. " + textWeightUsage,
 	tracker.ErrBadTargets:    "Those goals look wrong. " + textTargetUsage,
 }
 
@@ -95,6 +100,10 @@ func outcomeText(o tracker.Outcome) string {
 		lines = append(lines, removedText(e))
 	}
 
+	if o.WeightKg > 0 {
+		lines = append(lines, weightText(o.WeightKg))
+	}
+
 	if o.Note != "" {
 		lines = append(lines, "Note: "+o.Note)
 	}
@@ -115,6 +124,51 @@ func outcomeText(o tracker.Outcome) string {
 
 	return strings.Join(lines, "\n") + "\n\n" + summaryText(o.Day)
 }
+
+func weightText(kg float64) string {
+	return fmt.Sprintf("Weight: %.1f kg. /weight shows the trend.", kg)
+}
+
+// trendText shows weekly averages, because single days are mostly water:
+//
+//	Today: 78.3 kg
+//	7-day average: 78.6 kg (-0.4 vs the week before)
+//
+//	Eaten: 1840 kcal/day (19 days logged)
+//	Estimated burn: ~2280 kcal/day (±150)
+func trendText(t *tracker.Trend) string {
+	if t == nil {
+		return textNoWeight
+	}
+
+	when := t.Latest.Day
+	if t.LatestToday {
+		when = "Today"
+	}
+	lines := []string{fmt.Sprintf("%s: %.1f kg", when, t.Latest.Kg)}
+
+	if t.WeekKg > 0 {
+		week := fmt.Sprintf("7-day average: %.1f kg", t.WeekKg)
+		if t.WeekChange != nil {
+			week += fmt.Sprintf(" (%+.1f vs the week before)", *t.WeekChange)
+		}
+		lines = append(lines, week)
+	}
+
+	if t.Burn == nil {
+		return strings.Join(append(lines, "", fmt.Sprintf(
+			"To estimate your daily burn I need:\n• weigh-ins: %d of %d\n• days between first and last: %d of %d\n• days with food logged: %d of %d",
+			t.WeighIns, tracker.MinBurnWeighIns, t.Days, tracker.MinBurnDays, t.FoodDays, tracker.MinBurnFoodDays)), "\n")
+	}
+
+	return strings.Join(append(lines, "",
+		fmt.Sprintf("Eaten: %.0f kcal/day (%d days logged)", t.Burn.Intake, t.FoodDays),
+		fmt.Sprintf("Estimated burn: ~%.0f kcal/day (±%.0f)", tens(t.Burn.Kcal), tens(t.Burn.Margin)),
+	), "\n")
+}
+
+// tens rounds to 10, so an estimate doesn't look exact.
+func tens(v float64) float64 { return math.Round(v/10) * 10 }
 
 // deletedText shows the list again, because the numbers have shifted.
 func deletedText(o tracker.Outcome) string {

@@ -41,5 +41,7 @@ If `photo_path` is set, read that image first. Never guess values you can't read
 
 ## Other
 - Daily goals ("my target is 2000 kcal"): `target`.
+- The user's own body weight today ("weight 78.3 kg", "тегло 78,3", "78.3 kg" alone): `weight` with `weight_kg`. Convert pounds. A weight in grams or of a food is never body weight.
+- Body weight on another day ("yesterday i weighed 78"): no changes, and set `note` to: I can only save today's weight.
 - If the user's stated size clearly contradicts the photo, use the user's number and say so in `note`.
 - Not about food: no changes.

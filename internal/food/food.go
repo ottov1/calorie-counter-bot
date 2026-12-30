@@ -44,6 +44,12 @@ func (e Entry) Grams() float64   { return e.WholeGrams * e.Portion }
 func (e Entry) Kcal() float64    { return e.Grams() * e.KcalPer100g / gramsPerUnit }
 func (e Entry) Protein() float64 { return e.Grams() * e.ProteinPer100g / gramsPerUnit }
 
+// Weight is the user's body weight on one day.
+type Weight struct {
+	Day string // "2026-12-30"
+	Kg  float64
+}
+
 // Targets are the daily goals.
 type Targets struct {
 	Kcal    float64
@@ -69,6 +75,7 @@ const (
 	ActionEdit   Action = "edit"
 	ActionDelete Action = "delete"
 	ActionTarget Action = "target"
+	ActionWeight Action = "weight"
 )
 
 // Change is one thing a message asks for. Zero values mean "not stated".
@@ -87,6 +94,7 @@ type Change struct {
 	Question       string  `json:"question,omitempty"` // set when the user must clarify
 	KcalTarget     float64 `json:"kcal_target,omitempty"`
 	ProteinTarget  float64 `json:"protein_target,omitempty"`
+	WeightKg       float64 `json:"weight_kg,omitempty"` // body weight
 }
 
 // Pending holds changes waiting for the user's answer.

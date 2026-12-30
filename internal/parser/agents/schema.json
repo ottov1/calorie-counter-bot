@@ -11,7 +11,7 @@
         "additionalProperties": false,
         "required": ["action"],
         "properties": {
-          "action": {"type": "string", "enum": ["add", "edit", "delete", "target"]},
+          "action": {"type": "string", "enum": ["add", "edit", "delete", "target", "weight"]},
           "entry_id": {"type": "integer", "description": "edit/delete: the entry to change"},
           "food_id": {"type": "integer", "description": "the matching entry of saved_foods, if any"},
           "name": {"type": "string", "description": "short food name, without amounts"},
@@ -24,11 +24,12 @@
           "assumed": {"type": "string", "description": "amount you had to guess, in a few words"},
           "question": {"type": "string", "description": "short question, only if the change can't be made without an answer"},
           "kcal_target": {"type": "number"},
-          "protein_target": {"type": "number"}
+          "protein_target": {"type": "number"},
+          "weight_kg": {"type": "number", "description": "body weight of the user"}
         }
       }
     },
     "answer": {"type": "string", "enum": ["no_question", "answered", "not_answered"]},
-    "note": {"type": "string", "description": "short remark for the user, only if a stated size clearly contradicts the photo or they want to forget a label"}
+    "note": {"type": "string", "description": "short remark for the user, only if a stated size clearly contradicts the photo they want to forget a label, or they give their weight for another day"}
   }
 }
