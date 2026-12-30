@@ -287,6 +287,99 @@ func TestBadModelOutputSavesNothing(t *testing.T) {
 	}
 }
 
+// scanned is a label photo of a food.
+func (f *fixture) scan(user int64, at time.Time, name string, kcal float64) food.Entry {
+	f.Helper()
+
+	f.parser.next = parser.Result{Changes: []food.Change{{Action: food.ActionAdd, Name: name, EatenGrams: 100,
+		KcalPer100g: kcal, ProteinPer100g: 10, Source: food.SourceLabel}}}
+	m := f.message(user, at)
+	m.Photo = []byte("jpeg")
+	out, err := f.tracker.Handle(context.Background(), m)
+	if err != nil {
+		f.Fatal(err)
+	}
+
+	return out.Added[0]
+}
+
+func TestSavedLabels(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	tomorrow := noon.AddDate(0, 0, 1)
+
+	f.scan(alice, noon, "Солети", 300)
+	newest := f.scan(alice, noon, "СОЛЕТИ", 370)
+	f.scan(alice, noon, food.Unnamed, 500)
+
+	// The model only names the food; wrong numbers from it are overwritten.
+	reuse := food.Change{Action: food.ActionAdd, FoodID: newest.ID, EatenGrams: 60, KcalPer100g: 999}
+	out := f.say(alice, tomorrow, reuse)
+	f.wantTotals(out.Day, 222, 6)
+	if out.Added[0].Source != food.SourceSaved {
+		t.Errorf("source = %s", out.Added[0].Source)
+	}
+	if got := f.parser.last.Saved; len(got) != 1 || got[0].ID != newest.ID {
+		t.Fatalf("saved = %+v, want only the newest named label", got)
+	}
+
+	// Bob neither sees nor can use Alice's label.
+	f.parser.next = parser.Result{Changes: []food.Change{reuse}}
+	if _, err := f.tracker.Handle(ctx, f.message(bob, tomorrow)); !errors.Is(err, errBadChange) {
+		t.Fatalf("err = %v, want errBadChange", err)
+	}
+	if len(f.parser.last.Saved) != 0 {
+		t.Error("Bob got Alice's labels")
+	}
+}
+
+func TestDeletingForgetsLabel(t *testing.T) {
+	f := setup(t)
+	e := f.scan(alice, noon, "Солети", 370)
+	f.say(alice, noon, food.Change{Action: food.ActionDelete, EntryID: e.ID})
+
+	f.say(alice, noon)
+	if got := f.parser.last.Saved; len(got) != 0 {
+		t.Errorf("saved = %+v", got)
+	}
+}
+
+func TestSavedFoodSurvivesDuplicateQuestion(t *testing.T) {
+	f := setup(t)
+	e := f.scan(alice, noon, "Солети", 370)
+
+	asked := f.say(alice, noon, food.Change{Action: food.ActionAdd, FoodID: e.ID, EntryID: e.ID, EatenGrams: 60})
+	if asked.ChoiceID == 0 {
+		t.Fatalf("want buttons, got %+v", asked)
+	}
+	out, err := f.tracker.Choose(context.Background(), alice, asked.ChoiceID, ChoiceAdd, noon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.wantTotals(out.Day, 370+222, 16)
+}
+
+func TestLabelNeedsPhoto(t *testing.T) {
+	f := setup(t)
+	claim := cheese(100)
+	claim.Source = food.SourceLabel
+	if got := f.say(alice, noon, claim).Added[0].Source; got != food.SourceEstimate {
+		t.Errorf("text message stored as %s", got)
+	}
+
+	// Photo first, amount second: still a label.
+	f.parser.next = parser.Result{Changes: []food.Change{{Action: food.ActionAdd, Name: "Bar", KcalPer100g: 367, Source: food.SourceLabel}}}
+	m := f.message(alice, noon)
+	m.Photo = []byte("jpeg")
+	if _, err := f.tracker.Handle(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	claim.Name = "Bar"
+	if got := f.say(alice, noon, claim).Added[0].Source; got != food.SourceLabel {
+		t.Errorf("answered label stored as %s", got)
+	}
+}
+
 func TestUndoAndSettings(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()

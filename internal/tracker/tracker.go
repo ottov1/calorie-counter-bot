@@ -29,6 +29,9 @@ var (
 	ErrBadTargets = errors.New("targets out of range")
 )
 
+// maxSavedFoods limits how many names are sent along with each message.
+const maxSavedFoods = 100
+
 // messageParser turns a message into changes. An API client could replace agy.
 type messageParser interface {
 	Parse(ctx context.Context, req parser.Request) (parser.Result, error)
@@ -93,6 +96,7 @@ type tab struct {
 	user    food.User
 	day     string
 	entries []food.Entry
+	saved   []food.Saved
 	pending *food.Pending
 }
 
@@ -113,8 +117,13 @@ func (t *Tracker) open(ctx context.Context, userID int64, at time.Time) (tab, er
 		return tab{}, err
 	}
 
+	saved, err := t.store.SavedFoods(ctx, userID, maxSavedFoods)
+	if err != nil {
+		return tab{}, err
+	}
+
 	pending, err := t.store.Pending(ctx, userID, day)
-	return tab{user: user, day: day, entries: entries, pending: pending}, err
+	return tab{user: user, day: day, entries: entries, saved: saved, pending: pending}, err
 }
 
 // Handle parses a message and applies it.
@@ -142,11 +151,17 @@ func (t *Tracker) Handle(ctx context.Context, m Message) (Outcome, error) {
 		Text:    m.Text,
 		Photo:   m.Photo,
 		Entries: tb.entries,
+		Saved:   tb.saved,
 		Pending: tb.pending,
 		ReplyTo: replyTo,
 	})
 	if err != nil {
 		return Outcome{}, fmt.Errorf("parse: %w", err)
+	}
+
+	// Without a label photo, a "label" value is made up and must not be remembered.
+	if m.Photo == nil && !waitsForLabel(tb.pending) {
+		dropLabelClaims(res.Changes)
 	}
 
 	out, err := t.apply(ctx, tb, res.Changes, &store.Commit{Message: &m.Ref}, m.Text)
@@ -163,6 +178,21 @@ func (t *Tracker) Handle(ctx context.Context, m Message) (Outcome, error) {
 	}
 
 	return out, nil
+}
+
+// waitsForLabel reports whether an earlier label photo still needs an answer.
+func waitsForLabel(p *food.Pending) bool {
+	isLabel := func(c food.Change) bool { return c.Source == food.SourceLabel }
+	return p != nil && slices.ContainsFunc(p.Changes, isLabel)
+}
+
+// dropLabelClaims makes new food an estimate and leaves edited entries as they were.
+func dropLabelClaims(changes []food.Change) {
+	for i := range changes {
+		if changes[i].Source == food.SourceLabel {
+			changes[i].Source = ""
+		}
+	}
 }
 
 // replyTargets returns today's entries behind the message being replied to.
@@ -278,6 +308,11 @@ func (t *Tracker) Link(ctx context.Context, ref food.MessageRef, entries []food.
 
 // apply resolves the changes, saves them and returns the new totals.
 func (t *Tracker) apply(ctx context.Context, tb tab, changes []food.Change, c *store.Commit, text string) (Outcome, error) {
+	changes, err := fillSaved(tb.saved, changes)
+	if err != nil {
+		return Outcome{}, err
+	}
+
 	r, err := resolve(tb.entries, tb.user.Targets, changes)
 	if err != nil {
 		return Outcome{}, err

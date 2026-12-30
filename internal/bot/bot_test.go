@@ -113,6 +113,18 @@ func TestFoodReply(t *testing.T) {
 	}
 }
 
+func TestLabelReplies(t *testing.T) {
+	saved := food.Entry{Name: "Солети", WholeGrams: 60, Portion: 1, KcalPer100g: 370, ProteinPer100g: 11.9, Source: food.SourceSaved}
+	if got, want := entryText(saved), "Солети, 60g (your label): 222 kcal, 7.1g protein"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+
+	unnamed := tracker.Outcome{Added: []food.Entry{{Name: food.Unnamed, WholeGrams: 60, Portion: 1, Source: food.SourceLabel}}}
+	if !strings.Contains(outcomeText(unnamed), nameHint) {
+		t.Error("bot doesn't ask for the name")
+	}
+}
+
 func TestPhotoUsesLargestSizeAndCaption(t *testing.T) {
 	b, _, p := setup(t)
 	m := message(1, owner, "")

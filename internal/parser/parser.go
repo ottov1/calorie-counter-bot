@@ -39,6 +39,7 @@ type Request struct {
 	Text    string
 	Photo   []byte
 	Entries []food.Entry // today's, oldest first
+	Saved   []food.Saved // foods with a known label
 	Pending *food.Pending
 	ReplyTo []int64 // entry IDs the user replied to
 }
@@ -187,6 +188,12 @@ type promptEntry struct {
 	Assumed        string  `json:"assumed,omitempty"`
 }
 
+// promptFood has no nutrition values: code copies them, not the model.
+type promptFood struct {
+	ID   int64  `json:"food_id"`
+	Name string `json:"name"`
+}
+
 type promptQuestion struct {
 	EarlierMessage string        `json:"earlier_message"`
 	WaitingChanges []food.Change `json:"waiting_changes"`
@@ -194,6 +201,7 @@ type promptQuestion struct {
 
 type prompt struct {
 	Entries  []promptEntry   `json:"todays_entries"`
+	Saved    []promptFood    `json:"saved_foods,omitempty"`
 	Question *promptQuestion `json:"open_question,omitempty"`
 	ReplyTo  []int64         `json:"reply_to_entry_ids,omitempty"`
 	Photo    string          `json:"photo_path,omitempty"`
@@ -208,6 +216,9 @@ func buildPrompt(req Request, photo string) (string, error) {
 			ID: e.ID, Name: e.Name, EatenGrams: e.Grams(), WholeGrams: e.WholeGrams, Portion: e.Portion,
 			KcalPer100g: e.KcalPer100g, ProteinPer100g: e.ProteinPer100g, Assumed: e.Assumed,
 		})
+	}
+	for _, f := range req.Saved {
+		p.Saved = append(p.Saved, promptFood{ID: f.ID, Name: f.Name})
 	}
 	if req.Pending != nil {
 		p.Question = &promptQuestion{EarlierMessage: req.Pending.Text, WaitingChanges: req.Pending.Changes}

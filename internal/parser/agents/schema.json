@@ -13,6 +13,7 @@
         "properties": {
           "action": {"type": "string", "enum": ["add", "edit", "delete", "target"]},
           "entry_id": {"type": "integer", "description": "edit/delete: the entry to change. add: the entry of the same food already logged today, if any"},
+          "food_id": {"type": "integer", "description": "the matching entry of saved_foods, if any"},
           "name": {"type": "string", "description": "short food name, without amounts"},
           "eaten_grams": {"type": "number", "description": "weight actually eaten"},
           "whole_grams": {"type": "number", "description": "weight of the whole item, when a share of it was eaten or its size is corrected"},

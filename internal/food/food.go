@@ -14,7 +14,19 @@ type Source string
 const (
 	SourceLabel    Source = "label"
 	SourceEstimate Source = "estimate"
+	SourceSaved    Source = "saved" // copied from an earlier label
 )
+
+// Unnamed is the name of a label photo that doesn't show the product.
+const Unnamed = "Unnamed"
+
+// Saved is a food whose label the user photographed before.
+type Saved struct {
+	ID             int64 // the entry that holds the label values
+	Name           string
+	KcalPer100g    float64
+	ProteinPer100g float64
+}
 
 // Entry is one food eaten. Nutrition is per 100g; totals are computed.
 type Entry struct {
@@ -63,6 +75,7 @@ const (
 type Change struct {
 	Action         Action  `json:"action"`
 	EntryID        int64   `json:"entry_id,omitempty"` // for add: same food already logged
+	FoodID         int64   `json:"food_id,omitempty"`  // saved food to copy nutrition from
 	Name           string  `json:"name,omitempty"`
 	EatenGrams     float64 `json:"eaten_grams,omitempty"`
 	WholeGrams     float64 `json:"whole_grams,omitempty"`

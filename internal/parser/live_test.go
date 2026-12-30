@@ -56,6 +56,10 @@ func TestLive(t *testing.T) {
 	duplicate := &food.Pending{ID: 2, Text: "40g almonds", Changes: []food.Change{{Action: food.ActionAdd, EntryID: 3, Name: "Almonds", EatenGrams: 40,
 		KcalPer100g: 579, ProteinPer100g: 21.2, Source: food.SourceEstimate, Question: "You already have Almonds (25g) today. Add another or replace it?"}}}
 
+	saved := []food.Saved{{ID: 11, Name: "Солети"}, {ID: 12, Name: "Philadelphia Light"}, {ID: 13, Name: "Skyr Vanilla"}, {ID: 14, Name: "Skyr Strawberry"}}
+	soleti := food.Entry{ID: 11, Name: "Солети", WholeGrams: 60, Portion: 1, KcalPer100g: 370, ProteinPer100g: 11.9}
+	unnamed := food.Entry{ID: 20, Name: food.Unnamed, WholeGrams: 60, Portion: 1, KcalPer100g: 370, ProteinPer100g: 11.9}
+
 	one := func(r Result, a food.Action) bool { return len(r.Changes) == 1 && r.Changes[0].Action == a }
 
 	tests := []struct {
@@ -122,9 +126,36 @@ func TestLive(t *testing.T) {
 			}
 			return true
 		}},
+		{"saved", Request{Text: "60g солети", Saved: saved}, "", func(r Result) bool {
+			return one(r, food.ActionAdd) && r.Changes[0].FoodID == 11 && eaten(r.Changes[0]) == 60 && r.Changes[0].Question == ""
+		}},
+		{"saved, other alphabet", Request{Text: "60g soleti", Entries: day, Saved: saved}, "", func(r Result) bool {
+			return one(r, food.ActionAdd) && r.Changes[0].FoodID == 11 && eaten(r.Changes[0]) == 60
+		}},
+		{"saved, no amount", Request{Text: "солети", Saved: saved}, "", func(r Result) bool {
+			return one(r, food.ActionAdd) && r.Changes[0].FoodID == 11 && !hasGrams(r.Changes[0])
+		}},
+		{"saved, again today", Request{Text: "40g солети", Entries: []food.Entry{soleti}, Saved: saved}, "", func(r Result) bool {
+			return one(r, food.ActionAdd) && r.Changes[0].FoodID == 11 && r.Changes[0].EntryID == 11
+		}},
+		{"generic is not a brand", Request{Text: "50g cheese", Saved: saved}, "", func(r Result) bool {
+			return one(r, food.ActionAdd) && r.Changes[0].FoodID == 0 && r.Changes[0].KcalPer100g > 200 && r.Changes[0].Question == ""
+		}},
+		{"two saved fit", Request{Text: "150g skyr", Saved: saved}, "", func(r Result) bool {
+			return one(r, food.ActionAdd) && r.Changes[0].FoodID == 0 && r.Changes[0].Question != ""
+		}},
+		{"rejected match", Request{Text: "no, just normal pretzels", Entries: []food.Entry{soleti}, Saved: saved}, "", func(r Result) bool {
+			return one(r, food.ActionEdit) && r.Changes[0].EntryID == 11 && r.Changes[0].FoodID == 0 && r.Changes[0].KcalPer100g > 300 && r.Changes[0].Source == food.SourceEstimate
+		}},
+		{"names the label", Request{Text: "солети", Entries: []food.Entry{cheese, unnamed}}, "", func(r Result) bool {
+			return one(r, food.ActionEdit) && r.Changes[0].EntryID == 20 && r.Changes[0].Name != "" && r.Changes[0].KcalPer100g == 0
+		}},
+		{"new photo beats saved", Request{Text: "50g солети", Saved: saved}, "label.jpg", func(r Result) bool {
+			return one(r, food.ActionAdd) && r.Changes[0].FoodID == 0 && r.Changes[0].KcalPer100g == 367 && r.Changes[0].Source == food.SourceLabel
+		}},
 		{"label", Request{Text: "50g"}, "label.jpg", func(r Result) bool {
 			c := r.Changes
-			return one(r, food.ActionAdd) && c[0].KcalPer100g == 367 && c[0].ProteinPer100g == 54 && eaten(c[0]) == 50 && c[0].Source == food.SourceLabel
+			return one(r, food.ActionAdd) && c[0].KcalPer100g == 367 && c[0].ProteinPer100g == 54 && eaten(c[0]) == 50 && c[0].Source == food.SourceLabel && c[0].Name == food.Unnamed
 		}},
 		{"label without amount", Request{}, "label.jpg", func(r Result) bool {
 			c := r.Changes

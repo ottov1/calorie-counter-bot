@@ -17,6 +17,8 @@ const (
 • a photo of a nutrition label, with the amount as caption: "50g"
 • a photo of your meal
 
+I remember labels: after one photo, "60g <name>" is enough.
+
 To fix something, just write it: "i ate half of it", "it was 40g", "delete the eggs". Reply to one of my messages to pick an older entry from today.
 
 /today – food and totals
@@ -36,7 +38,8 @@ A new day starts at 02:00.`
 	textTargetUsage    = "Usage: /target 1800 100 (kcal, then grams of protein)"
 	textTimezoneUsage  = "Usage: /timezone Europe/Stockholm"
 
-	fixHint = `Wrong amount? Write e.g. "half" or "300g".`
+	nameHint = "What is it called? I'll remember it for next time."
+	fixHint  = `Wrong amount? Write e.g. "half" or "300g".`
 
 	buttonAdd     = "Add another"
 	buttonReplace = "Replace"
@@ -77,11 +80,12 @@ func strangerText(userID int64) string {
 //     Protein: 25/100g (75 left)
 func outcomeText(o tracker.Outcome) string {
 	var lines []string
-	hint := false
+	hint, unnamed := false, false
 
 	for _, e := range o.Added {
 		lines = append(lines, "+ "+entryText(e))
 		hint = hint || e.Assumed != ""
+		unnamed = unnamed || e.Name == food.Unnamed
 	}
 	for _, e := range o.Edited {
 		lines = append(lines, "✎ "+entryText(e))
@@ -95,6 +99,9 @@ func outcomeText(o tracker.Outcome) string {
 	}
 	if hint {
 		lines = append(lines, fixHint)
+	}
+	if unnamed {
+		lines = append(lines, nameHint)
 	}
 	for _, name := range o.Dropped {
 		lines = append(lines, "Not saved: "+name+" (my question wasn't answered)")
@@ -121,10 +128,10 @@ func dayText(d tracker.Day) string {
 	return strings.Join(lines, "\n") + "\n\n" + summaryText(d)
 }
 
-// entryText marks everything not read from a label with "~".
+// entryText marks everything not based on a label with "~".
 func entryText(e food.Entry) string {
 	approx := "~"
-	if e.Source == food.SourceLabel {
+	if e.Source == food.SourceLabel || e.Source == food.SourceSaved {
 		approx = ""
 	}
 
@@ -134,6 +141,9 @@ func entryText(e food.Entry) string {
 	}
 	if e.Assumed != "" {
 		amount += " (" + e.Assumed + ")"
+	}
+	if e.Source == food.SourceSaved {
+		amount += " (your label)"
 	}
 
 	return fmt.Sprintf("%s, %s: %s%s kcal, %s%sg protein", e.Name, amount, approx, number(e.Kcal()), approx, number(e.Protein()))

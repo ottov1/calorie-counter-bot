@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	_ "modernc.org/sqlite" // pure Go, no C compiler needed
 
@@ -130,6 +131,38 @@ func (s *Store) Entries(ctx context.Context, userID int64, day string) ([]food.E
 	}
 
 	return entries, rows.Err()
+}
+
+// SavedFoods returns the foods whose label the user photographed, newest first.
+// The newest label of a name wins. Deleting an entry also forgets its label.
+func (s *Store) SavedFoods(ctx context.Context, userID int64, limit int) ([]food.Saved, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, name, kcal_per_100g, protein_per_100g FROM entries
+		WHERE user_id = ? AND source = ? AND name <> ? ORDER BY id DESC`, userID, food.SourceLabel, food.Unnamed)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	// Compare names here: SQLite only lowercases ASCII, not "Солети".
+	seen := map[string]struct{}{}
+	var foods []food.Saved
+
+	for len(foods) < limit && rows.Next() {
+		var f food.Saved
+		if err := rows.Scan(&f.ID, &f.Name, &f.KcalPer100g, &f.ProteinPer100g); err != nil {
+			return nil, err
+		}
+
+		key := strings.ToLower(f.Name)
+		if _, older := seen[key]; older {
+			continue
+		}
+		seen[key] = struct{}{}
+		foods = append(foods, f)
+	}
+
+	return foods, rows.Err()
 }
 
 // Processed reports whether the message was already saved.

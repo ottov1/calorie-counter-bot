@@ -48,6 +48,29 @@ func resolve(today []food.Entry, targets food.Targets, changes []food.Change) (r
 	return r, nil
 }
 
+// fillSaved copies nutrition from saved foods. The model only says which food
+// it is, so it can't get the numbers wrong.
+func fillSaved(saved []food.Saved, changes []food.Change) ([]food.Change, error) {
+	filled := slices.Clone(changes)
+
+	for i := range filled {
+		c := &filled[i]
+		if c.FoodID == 0 {
+			continue
+		}
+
+		at := slices.IndexFunc(saved, func(f food.Saved) bool { return f.ID == c.FoodID })
+		if at < 0 {
+			return nil, fmt.Errorf("saved food %d: %w", c.FoodID, errBadChange)
+		}
+
+		f := saved[at]
+		c.Name, c.KcalPer100g, c.ProteinPer100g, c.Source = f.Name, f.KcalPer100g, f.ProteinPer100g, food.SourceSaved
+	}
+
+	return filled, nil
+}
+
 // question returns what to ask before the change can be applied, or "".
 func question(today []food.Entry, c food.Change) string {
 	if c.Question != "" {
