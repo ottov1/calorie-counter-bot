@@ -74,7 +74,7 @@ const (
 // Change is one thing a message asks for. Zero values mean "not stated".
 type Change struct {
 	Action         Action  `json:"action"`
-	EntryID        int64   `json:"entry_id,omitempty"` // for add: same food already logged
+	EntryID        int64   `json:"entry_id,omitempty"` // for edit and delete
 	FoodID         int64   `json:"food_id,omitempty"`  // saved food to copy nutrition from
 	Name           string  `json:"name,omitempty"`
 	EatenGrams     float64 `json:"eaten_grams,omitempty"`

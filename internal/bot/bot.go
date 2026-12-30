@@ -27,10 +27,8 @@ const (
 // messenger is the part of the Telegram client the bot needs.
 type messenger interface {
 	Updates(ctx context.Context, offset int64) ([]telegram.Update, error)
-	Send(ctx context.Context, chatID int64, text string, buttons ...telegram.Button) (telegram.Message, error)
+	Send(ctx context.Context, chatID int64, text string) (telegram.Message, error)
 	Typing(ctx context.Context, chatID int64) error
-	Answer(ctx context.Context, callbackID string) error
-	ClearButtons(ctx context.Context, chatID, messageID int64) error
 	Download(ctx context.Context, fileID string) ([]byte, error)
 }
 
@@ -121,8 +119,6 @@ func sender(u telegram.Update) int64 {
 		return u.Message.From.ID
 	case u.Edited != nil:
 		return u.Edited.From.ID
-	case u.Callback != nil:
-		return u.Callback.From.ID
 	}
 
 	return 0
@@ -137,8 +133,6 @@ func (b *Bot) handle(ctx context.Context, u telegram.Update) {
 		b.onMessage(ctx, *u.Message)
 	case u.Edited != nil:
 		b.onEdit(ctx, *u.Edited)
-	case u.Callback != nil:
-		b.onButton(ctx, *u.Callback)
 	}
 }
 
@@ -244,35 +238,9 @@ func (b *Bot) onEdit(ctx context.Context, m telegram.Message) {
 	}
 }
 
-func (b *Bot) onButton(ctx context.Context, q telegram.CallbackQuery) {
-	if err := b.tg.Answer(ctx, q.ID); err != nil {
-		slog.Warn("button not acknowledged", "err", err)
-	}
-	if q.Message == nil || !b.isAllowed(q.From.ID) {
-		return
-	}
-
-	chatID := q.Message.Chat.ID
-	choice, pendingID, ok := decodeChoice(q.Data)
-	if !ok {
-		return
-	}
-
-	out, err := b.tracker.Choose(ctx, q.From.ID, pendingID, choice, time.Now())
-	if clearErr := b.tg.ClearButtons(ctx, chatID, q.Message.ID); clearErr != nil {
-		slog.Warn("buttons not removed", "err", clearErr)
-	}
-	if err != nil {
-		b.fail(ctx, chatID, err)
-		return
-	}
-
-	b.report(ctx, chatID, out)
-}
-
 // report posts the result and lets later replies to it target its entries.
 func (b *Bot) report(ctx context.Context, chatID int64, out tracker.Outcome) {
-	sent, ok := b.send(ctx, chatID, outcomeText(out), choiceButtons(out.ChoiceID)...)
+	sent, ok := b.send(ctx, chatID, outcomeText(out))
 	if !ok {
 		return
 	}
@@ -286,7 +254,11 @@ func (b *Bot) report(ctx context.Context, chatID int64, out tracker.Outcome) {
 // fail tells the user what went wrong. Details only go to the log.
 func (b *Bot) fail(ctx context.Context, chatID int64, err error) {
 	// Shutting down: Telegram will deliver the message again after the restart.
-	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, tracker.ErrProcessed) {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return
+	}
+	if errors.Is(err, tracker.ErrProcessed) {
+		slog.Info("message skipped, it was handled before")
 		return
 	}
 
@@ -302,8 +274,8 @@ func (b *Bot) fail(ctx context.Context, chatID int64, err error) {
 	b.send(ctx, chatID, text)
 }
 
-func (b *Bot) send(ctx context.Context, chatID int64, text string, buttons ...telegram.Button) (telegram.Message, bool) {
-	sent, err := b.tg.Send(ctx, chatID, text, buttons...)
+func (b *Bot) send(ctx context.Context, chatID int64, text string) (telegram.Message, bool) {
+	sent, err := b.tg.Send(ctx, chatID, text)
 	if err != nil {
 		slog.Error("reply not sent", "err", err)
 		return sent, false

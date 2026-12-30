@@ -34,7 +34,7 @@ func resolve(today []food.Entry, targets food.Targets, changes []food.Change) (r
 	r := resolved{targets: targets}
 
 	for _, c := range changes {
-		if q := question(today, c); q != "" {
+		if q := question(c); q != "" {
 			c.Question = q
 			r.open = append(r.open, c)
 			continue
@@ -72,28 +72,15 @@ func fillSaved(saved []food.Saved, changes []food.Change) ([]food.Change, error)
 }
 
 // question returns what to ask before the change can be applied, or "".
-func question(today []food.Entry, c food.Change) string {
+func question(c food.Change) string {
 	if c.Question != "" {
 		return c.Question
 	}
-	if c.Action != food.ActionAdd {
-		return ""
-	}
-	if !hasAmount(c) {
+	if c.Action == food.ActionAdd && !hasAmount(c) {
 		return fmt.Sprintf("How much %s did you have?", c.Name)
 	}
 
-	// Same food again: a second helping or a correction? Only the user knows.
-	if i := indexOf(today, c.EntryID); i >= 0 {
-		return fmt.Sprintf("You already have %s (%.0fg) today. Add another or replace it?", today[i].Name, today[i].Grams())
-	}
-
 	return ""
-}
-
-// needsText reports whether buttons are not enough to answer the question.
-func needsText(c food.Change) bool {
-	return c.Action != food.ActionAdd || c.EntryID == 0 || !hasAmount(c)
 }
 
 func hasAmount(c food.Change) bool { return c.EatenGrams > 0 || c.WholeGrams > 0 }

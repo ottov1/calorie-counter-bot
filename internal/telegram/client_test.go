@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -61,5 +62,21 @@ func TestErrorsHideToken(t *testing.T) {
 	_, err := c.Me(context.Background())
 	if err == nil || strings.Contains(err.Error(), "s3cret") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSplit(t *testing.T) {
+	tests := []struct {
+		text string
+		want []string
+	}{
+		{"short", []string{"short"}},
+		{"12345\n789\nabc", []string{"12345\n789\n", "abc"}},
+		{"🍕🍕🍕🍕\n🍕", []string{"🍕🍕🍕🍕\n", "🍕"}}, // an emoji counts as two
+	}
+	for _, tt := range tests {
+		if got := split(tt.text, 10); !slices.Equal(got, tt.want) {
+			t.Errorf("split(%q) = %q, want %q", tt.text, got, tt.want)
+		}
 	}
 }

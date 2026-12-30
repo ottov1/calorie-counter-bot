@@ -17,12 +17,12 @@ import (
 var (
 	// ErrProcessed means the message was already counted; stay silent.
 	ErrProcessed = store.ErrProcessed
-	// ErrNoQuestion means the pressed button belongs to an old question.
-	ErrNoQuestion = store.ErrNoPending
 	// ErrOtherDay means the user replied to an entry from a previous day.
 	ErrOtherDay = errors.New("entry belongs to another day")
 	// ErrNothingToUndo means today has no entries.
 	ErrNothingToUndo = errors.New("nothing to undo")
+	// ErrNoSuchNumber means the list has no entry with that number.
+	ErrNoSuchNumber = errors.New("no entry with that number")
 	// ErrBadTimezone means the timezone name is unknown.
 	ErrBadTimezone = errors.New("unknown timezone")
 	// ErrBadTargets means a target is out of range.
@@ -67,7 +67,6 @@ type Outcome struct {
 	Edited    []food.Entry
 	Deleted   []food.Entry
 	Questions []string
-	ChoiceID  int64    // set when the question is "add another or replace?"
 	Dropped   []string // names from an earlier question that was never answered
 	Note      string
 	Day       Day
@@ -164,7 +163,7 @@ func (t *Tracker) Handle(ctx context.Context, m Message) (Outcome, error) {
 		dropLabelClaims(res.Changes)
 	}
 
-	out, err := t.apply(ctx, tb, res.Changes, &store.Commit{Message: &m.Ref}, m.Text)
+	out, err := t.apply(ctx, tb, res.Changes, &store.Commit{Message: m.Ref}, m.Text)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -215,43 +214,15 @@ func (t *Tracker) replyTargets(ctx context.Context, m Message, today []food.Entr
 	return linked, nil
 }
 
-// Choice answers "add another or replace?".
-type Choice string
-
-const (
-	ChoiceAdd     Choice = "add"
-	ChoiceReplace Choice = "replace"
-)
-
-// Choose applies a button press to the open question.
-func (t *Tracker) Choose(ctx context.Context, userID, pendingID int64, choice Choice, at time.Time) (Outcome, error) {
-	tb, err := t.open(ctx, userID, at)
-	if err != nil {
-		return Outcome{}, err
-	}
-	if tb.pending == nil || tb.pending.ID != pendingID {
-		return Outcome{}, ErrNoQuestion
-	}
-
-	changes := slices.Clone(tb.pending.Changes)
-	for i := range changes {
-		c := &changes[i]
-		c.Question = ""
-
-		if choice == ChoiceReplace {
-			c.Action = food.ActionEdit
-			continue
-		}
-		c.EntryID = 0 // no longer a suspected duplicate
-	}
-
-	return t.apply(ctx, tb, changes, &store.Commit{Answers: pendingID}, "")
-}
-
 // Today returns the current tab.
 func (t *Tracker) Today(ctx context.Context, userID int64, at time.Time) (Day, error) {
 	tb, err := t.open(ctx, userID, at)
 	return newDay(tb.entries, tb.user.Targets), err
+}
+
+// Labels returns the foods whose label is remembered, newest first.
+func (t *Tracker) Labels(ctx context.Context, userID int64) ([]food.Saved, error) {
+	return t.store.SavedFoods(ctx, userID, maxSavedFoods)
 }
 
 // Undo removes today's latest entry.
@@ -267,7 +238,29 @@ func (t *Tracker) Undo(ctx context.Context, userID int64, ref food.MessageRef, a
 	last := tb.entries[len(tb.entries)-1]
 	remove := []food.Change{{Action: food.ActionDelete, EntryID: last.ID}}
 
-	return t.apply(ctx, tb, remove, &store.Commit{Message: &ref}, "")
+	return t.apply(ctx, tb, remove, &store.Commit{Message: ref}, "")
+}
+
+// Delete removes today's entries by their place in the list, starting at 1.
+// One wrong number deletes nothing.
+func (t *Tracker) Delete(ctx context.Context, userID int64, ref food.MessageRef, at time.Time, numbers []int) (Outcome, error) {
+	tb, err := t.open(ctx, userID, at)
+	if err != nil {
+		return Outcome{}, err
+	}
+
+	// "/delete 3 3" means one entry.
+	numbers = slices.Compact(slices.Sorted(slices.Values(numbers)))
+
+	remove := make([]food.Change, 0, len(numbers))
+	for _, n := range numbers {
+		if n < 1 || n > len(tb.entries) {
+			return Outcome{}, ErrNoSuchNumber
+		}
+		remove = append(remove, food.Change{Action: food.ActionDelete, EntryID: tb.entries[n-1].ID})
+	}
+
+	return t.apply(ctx, tb, remove, &store.Commit{Message: ref}, "")
 }
 
 // SetTargets changes the daily goals.
@@ -337,9 +330,6 @@ func (t *Tracker) apply(ctx context.Context, tb tab, changes []food.Change, c *s
 	out := Outcome{Added: c.Added, Edited: c.Edited, Deleted: r.deleted}
 	for _, o := range r.open {
 		out.Questions = append(out.Questions, o.Question)
-	}
-	if len(r.open) > 0 && !slices.ContainsFunc(r.open, needsText) {
-		out.ChoiceID = c.Pending.ID
 	}
 
 	entries, err := t.store.Entries(ctx, tb.user.ID, tb.day)

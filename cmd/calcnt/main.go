@@ -70,6 +70,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if err := db.UseBot(ctx, me.ID); err != nil {
+		return err
+	}
 	if err := tg.SetCommands(ctx, bot.Commands()); err != nil {
 		slog.Warn("command menu not updated", "err", err)
 	}

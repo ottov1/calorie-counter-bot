@@ -53,11 +53,11 @@ func TestLive(t *testing.T) {
 
 	howMuch := &food.Pending{ID: 1, Text: "almonds", Changes: []food.Change{{Action: food.ActionAdd, Name: "Almonds",
 		KcalPer100g: 579, ProteinPer100g: 21.2, Source: food.SourceEstimate, Question: "How many almonds did you have?"}}}
-	duplicate := &food.Pending{ID: 2, Text: "40g almonds", Changes: []food.Change{{Action: food.ActionAdd, EntryID: 3, Name: "Almonds", EatenGrams: 40,
-		KcalPer100g: 579, ProteinPer100g: 21.2, Source: food.SourceEstimate, Question: "You already have Almonds (25g) today. Add another or replace it?"}}}
 
 	saved := []food.Saved{{ID: 11, Name: "Солети"}, {ID: 12, Name: "Philadelphia Light"}, {ID: 13, Name: "Skyr Vanilla"}, {ID: 14, Name: "Skyr Strawberry"}}
 	soleti := food.Entry{ID: 11, Name: "Солети", WholeGrams: 60, Portion: 1, KcalPer100g: 370, ProteinPer100g: 11.9}
+	whichAmount := &food.Pending{ID: 3, Text: "soleti", Changes: []food.Change{{Action: food.ActionAdd, FoodID: 11, Name: "Солети",
+		KcalPer100g: 370, ProteinPer100g: 11.9, Source: food.SourceSaved, Question: "How much Солети did you have?"}}}
 	unnamed := food.Entry{ID: 20, Name: food.Unnamed, WholeGrams: 60, Portion: 1, KcalPer100g: 370, ProteinPer100g: 11.9}
 
 	one := func(r Result, a food.Action) bool { return len(r.Changes) == 1 && r.Changes[0].Action == a }
@@ -79,10 +79,10 @@ func TestLive(t *testing.T) {
 			return one(r, food.ActionAdd) && (r.Changes[0].Question != "" || eaten(r.Changes[0]) == 0) && r.Changes[0].KcalPer100g > 0
 		}},
 		{"same food again", Request{Text: "40 grams almonds", Entries: []food.Entry{cheese, almonds}}, "", func(r Result) bool {
-			return one(r, food.ActionAdd) && r.Changes[0].EntryID == 3 && eaten(r.Changes[0]) == 40
+			return one(r, food.ActionAdd) && eaten(r.Changes[0]) == 40 && r.Changes[0].Question == ""
 		}},
 		{"another", Request{Text: "another 25g almonds", Entries: []food.Entry{cheese, almonds}}, "", func(r Result) bool {
-			return one(r, food.ActionAdd) && r.Changes[0].EntryID == 0 && r.Changes[0].Question == ""
+			return one(r, food.ActionAdd) && eaten(r.Changes[0]) == 25 && r.Changes[0].Question == ""
 		}},
 		{"half of new item", Request{Text: "half a 24cm pepperoni pizza"}, "", func(r Result) bool {
 			return one(r, food.ActionAdd) && near(eaten(r.Changes[0]), 190, 60)
@@ -99,6 +99,15 @@ func TestLive(t *testing.T) {
 		{"reply picks entry", Request{Text: "only half", Entries: day, ReplyTo: []int64{1}}, "", func(r Result) bool {
 			return one(r, food.ActionEdit) && r.Changes[0].EntryID == 1 && r.Changes[0].Portion == 0.5
 		}},
+		{"delete by number", Request{Text: "delete 1", Entries: []food.Entry{soleti, pizza, cheese}}, "", func(r Result) bool {
+			return one(r, food.ActionDelete) && r.Changes[0].EntryID == soleti.ID
+		}},
+		{"number beats id", Request{Text: "delete 2", Entries: []food.Entry{pizza, cheese, almonds}}, "", func(r Result) bool {
+			return one(r, food.ActionDelete) && r.Changes[0].EntryID == cheese.ID
+		}},
+		{"edit by number", Request{Text: "number 3 was 40g", Entries: []food.Entry{almonds, pizza, cheese}}, "", func(r Result) bool {
+			return one(r, food.ActionEdit) && r.Changes[0].EntryID == cheese.ID && eaten(r.Changes[0]) == 40
+		}},
 		{"delete and add", Request{Text: "delete the pizza, i had a 120g banana instead", Entries: day}, "", func(r Result) bool {
 			return len(r.Changes) == 2 && r.Changes[0].Action == food.ActionDelete && r.Changes[0].EntryID == 2 && eaten(r.Changes[1]) == 120
 		}},
@@ -107,12 +116,6 @@ func TestLive(t *testing.T) {
 		}},
 		{"ignores question", Request{Text: "33cl coke", Entries: day, Pending: howMuch}, "", func(r Result) bool {
 			return one(r, food.ActionAdd) && r.Answer == AnswerNo && near(eaten(r.Changes[0]), 330, 20)
-		}},
-		{"types another", Request{Text: "another one", Entries: []food.Entry{almonds}, Pending: duplicate}, "", func(r Result) bool {
-			return one(r, food.ActionAdd) && r.Changes[0].EntryID == 0 && eaten(r.Changes[0]) == 40 && r.Changes[0].Question == ""
-		}},
-		{"types replace", Request{Text: "replace", Entries: []food.Entry{almonds}, Pending: duplicate}, "", func(r Result) bool {
-			return one(r, food.ActionEdit) && r.Changes[0].EntryID == 3 && eaten(r.Changes[0]) == 40
 		}},
 		{"target", Request{Text: "my goal is 2000 kcal and 120g protein"}, "", func(r Result) bool {
 			return one(r, food.ActionTarget) && r.Changes[0].KcalTarget == 2000 && r.Changes[0].ProteinTarget == 120
@@ -136,7 +139,14 @@ func TestLive(t *testing.T) {
 			return one(r, food.ActionAdd) && r.Changes[0].FoodID == 11 && !hasGrams(r.Changes[0])
 		}},
 		{"saved, again today", Request{Text: "40g солети", Entries: []food.Entry{soleti}, Saved: saved}, "", func(r Result) bool {
-			return one(r, food.ActionAdd) && r.Changes[0].FoodID == 11 && r.Changes[0].EntryID == 11
+			return one(r, food.ActionAdd) && r.Changes[0].FoodID == 11 && eaten(r.Changes[0]) == 40 && r.Changes[0].Question == ""
+		}},
+		{"saved, again without amount", Request{Text: "soleti", Entries: []food.Entry{soleti, pizza}, Saved: saved}, "", func(r Result) bool {
+			q := strings.ToLower(r.Changes[0].Question)
+			return one(r, food.ActionAdd) && !hasGrams(r.Changes[0]) && !strings.Contains(q, "replace") && !strings.Contains(q, "another")
+		}},
+		{"answers saved amount", Request{Text: "20 gr", Entries: []food.Entry{soleti, pizza}, Saved: saved, Pending: whichAmount}, "", func(r Result) bool {
+			return one(r, food.ActionAdd) && r.Answer == AnswerYes && r.Changes[0].FoodID == 11 && eaten(r.Changes[0]) == 20 && r.Changes[0].Question == ""
 		}},
 		{"generic is not a brand", Request{Text: "50g cheese", Saved: saved}, "", func(r Result) bool {
 			return one(r, food.ActionAdd) && r.Changes[0].FoodID == 0 && r.Changes[0].KcalPer100g > 200 && r.Changes[0].Question == ""

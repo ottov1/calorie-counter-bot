@@ -179,6 +179,7 @@ func removePhoto(path string) {
 // promptEntry is how the model sees a logged entry.
 type promptEntry struct {
 	ID             int64   `json:"id"`
+	Number         int     `json:"number"` // place in the list the user sees
 	Name           string  `json:"name"`
 	EatenGrams     float64 `json:"eaten_grams"`
 	WholeGrams     float64 `json:"whole_grams"`
@@ -211,9 +212,9 @@ type prompt struct {
 func buildPrompt(req Request, photo string) (string, error) {
 	p := prompt{Entries: []promptEntry{}, ReplyTo: req.ReplyTo, Photo: photo, Message: req.Text}
 
-	for _, e := range req.Entries {
+	for i, e := range req.Entries {
 		p.Entries = append(p.Entries, promptEntry{
-			ID: e.ID, Name: e.Name, EatenGrams: e.Grams(), WholeGrams: e.WholeGrams, Portion: e.Portion,
+			ID: e.ID, Number: i + 1, Name: e.Name, EatenGrams: e.Grams(), WholeGrams: e.WholeGrams, Portion: e.Portion,
 			KcalPer100g: e.KcalPer100g, ProteinPer100g: e.ProteinPer100g, Assumed: e.Assumed,
 		})
 	}

@@ -12,7 +12,7 @@
         "required": ["action"],
         "properties": {
           "action": {"type": "string", "enum": ["add", "edit", "delete", "target"]},
-          "entry_id": {"type": "integer", "description": "edit/delete: the entry to change. add: the entry of the same food already logged today, if any"},
+          "entry_id": {"type": "integer", "description": "edit/delete: the entry to change"},
           "food_id": {"type": "integer", "description": "the matching entry of saved_foods, if any"},
           "name": {"type": "string", "description": "short food name, without amounts"},
           "eaten_grams": {"type": "number", "description": "weight actually eaten"},

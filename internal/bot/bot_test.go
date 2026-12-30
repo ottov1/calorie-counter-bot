@@ -22,9 +22,8 @@ const (
 )
 
 type sentMessage struct {
-	chatID  int64
-	text    string
-	buttons []telegram.Button
+	chatID int64
+	text   string
 }
 
 type fakeTelegram struct {
@@ -47,19 +46,17 @@ func (f *fakeTelegram) Updates(_ context.Context, offset int64) ([]telegram.Upda
 	return next()
 }
 
-func (f *fakeTelegram) Send(_ context.Context, chatID int64, text string, buttons ...telegram.Button) (telegram.Message, error) {
+func (f *fakeTelegram) Send(_ context.Context, chatID int64, text string) (telegram.Message, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	f.sent = append(f.sent, sentMessage{chatID, text, buttons})
+	f.sent = append(f.sent, sentMessage{chatID, text})
 	return telegram.Message{ID: int64(1000 + len(f.sent)), Chat: telegram.Chat{ID: chatID}}, nil
 }
 
 func (f *fakeTelegram) last() sentMessage { return f.sent[len(f.sent)-1] }
 
-func (f *fakeTelegram) Typing(context.Context, int64) error              { return nil }
-func (f *fakeTelegram) Answer(context.Context, string) error             { return nil }
-func (f *fakeTelegram) ClearButtons(context.Context, int64, int64) error { return nil }
+func (f *fakeTelegram) Typing(context.Context, int64) error { return nil }
 func (f *fakeTelegram) Download(_ context.Context, id string) ([]byte, error) {
 	return []byte(id), nil
 }
@@ -180,31 +177,6 @@ func TestWhoAndWhatIsRefused(t *testing.T) {
 	}
 }
 
-func TestDuplicateButtons(t *testing.T) {
-	b, tg, p := setup(t)
-	ctx := context.Background()
-	b.onMessage(ctx, message(1, owner, "100g cheese"))
-	p.result.Changes[0].EntryID = 1
-	b.onMessage(ctx, message(2, owner, "100g cheese"))
-
-	buttons := tg.last().buttons
-	if len(buttons) != 2 {
-		t.Fatalf("buttons = %v", buttons)
-	}
-
-	chat := message(3, owner, "")
-	b.onButton(ctx, telegram.CallbackQuery{From: telegram.User{ID: stranger}, Message: &chat, Data: buttons[0].Data})
-	b.onButton(ctx, telegram.CallbackQuery{From: telegram.User{ID: owner}, Message: &chat, Data: buttons[0].Data})
-	if !strings.Contains(tg.last().text, "Today: 804/1800") {
-		t.Errorf("reply = %q", tg.last().text)
-	}
-
-	b.onButton(ctx, telegram.CallbackQuery{From: telegram.User{ID: owner}, Message: &chat, Data: buttons[1].Data})
-	if tg.last().text != errorTexts[tracker.ErrNoQuestion] {
-		t.Errorf("second press: %q", tg.last().text)
-	}
-}
-
 func TestFailureIsReportedWithoutDetails(t *testing.T) {
 	b, tg, p := setup(t)
 	p.err = errors.New("internal detail")
@@ -219,6 +191,10 @@ func TestCommands(t *testing.T) {
 	tests := map[string]string{
 		"/today":              "Nothing logged today.",
 		"/undo":               "Nothing logged today.",
+		"/delete":             textDeleteUsage,
+		"/delete cheese":      textDeleteUsage,
+		"/delete 1":           "There is no entry with that number",
+		"/labels":             textNoLabels,
 		"/target 2000 120":    "0/2000 kcal (2000 left)",
 		"/target":             textTargetUsage,
 		"/target 0 0":         "Those goals look wrong",
@@ -236,6 +212,37 @@ func TestCommands(t *testing.T) {
 		if p.calls != 0 {
 			t.Errorf("%s: model was called", command)
 		}
+	}
+}
+
+func TestNumberedList(t *testing.T) {
+	b, tg, _ := setup(t)
+	ctx := context.Background()
+	b.onMessage(ctx, message(1, owner, "100g cheese"))
+	b.onMessage(ctx, message(2, owner, "100g cheese"))
+
+	const line = "Cheese, 100g: ~402 kcal, ~25g protein\n"
+	b.onMessage(ctx, message(3, owner, "/today"))
+	if want := "1. " + line + "2. " + line; !strings.HasPrefix(tg.last().text, want) {
+		t.Errorf("list = %q", tg.last().text)
+	}
+
+	b.onMessage(ctx, message(4, owner, "/delete 2"))
+	if want := "− Cheese removed\n\n1. " + line + "\nToday: 402/"; !strings.HasPrefix(tg.last().text, want) {
+		t.Errorf("after delete = %q", tg.last().text)
+	}
+}
+
+func TestLabelList(t *testing.T) {
+	b, tg, p := setup(t)
+	p.result.Changes[0].Source = food.SourceLabel
+	m := message(1, owner, "")
+	m.Photo = []telegram.PhotoSize{{FileID: "label"}}
+	b.onMessage(context.Background(), m)
+
+	b.onMessage(context.Background(), message(2, owner, "/labels"))
+	if want := "Remembered labels, per 100g:\n• Cheese: 402 kcal, 25g protein"; tg.last().text != want {
+		t.Errorf("labels = %q", tg.last().text)
 	}
 }
 

@@ -182,38 +182,16 @@ func TestRedeliveryCountsOnce(t *testing.T) {
 	}
 }
 
-func TestDuplicateAsksThenApplies(t *testing.T) {
-	tests := []struct {
-		choice Choice
-		kcal   float64
-	}{
-		{ChoiceAdd, 400 + 160},
-		{ChoiceReplace, 160},
+func TestSameFoodIsAddedAgain(t *testing.T) {
+	f := setup(t)
+	again := cheese(40)
+	again.EntryID = f.say(alice, noon, cheese(100)).Added[0].ID
+
+	out := f.say(alice, noon, again)
+	if len(out.Questions) != 0 || len(out.Added) != 1 {
+		t.Fatalf("want a new entry without a question, got %+v", out)
 	}
-	for _, tt := range tests {
-		t.Run(string(tt.choice), func(t *testing.T) {
-			f := setup(t)
-			again := cheese(40)
-			again.EntryID = f.say(alice, noon, cheese(100)).Added[0].ID
-
-			asked := f.say(alice, noon, again)
-			f.wantTotals(asked.Day, 400, 25) // nothing changes before the answer
-			if asked.ChoiceID == 0 || len(asked.Questions) != 1 {
-				t.Fatalf("want one question with buttons, got %+v", asked)
-			}
-
-			out, err := f.tracker.Choose(context.Background(), alice, asked.ChoiceID, tt.choice, noon)
-			if err != nil {
-				t.Fatal(err)
-			}
-			f.wantTotals(out.Day, tt.kcal, tt.kcal/16)
-
-			// A second press does nothing.
-			if _, err := f.tracker.Choose(context.Background(), alice, asked.ChoiceID, tt.choice, noon); !errors.Is(err, ErrNoQuestion) {
-				t.Fatalf("err = %v, want ErrNoQuestion", err)
-			}
-		})
-	}
+	f.wantTotals(out.Day, 560, 35)
 }
 
 func TestMissingAmountIsAsked(t *testing.T) {
@@ -222,8 +200,8 @@ func TestMissingAmountIsAsked(t *testing.T) {
 	// The complete item is saved, the other waits.
 	out := f.say(alice, noon, cheese(100), food.Change{Action: food.ActionAdd, Name: "Almonds", KcalPer100g: 579})
 	f.wantTotals(out.Day, 400, 25)
-	if len(out.Questions) != 1 || out.ChoiceID != 0 {
-		t.Fatalf("want one question without buttons, got %+v", out)
+	if len(out.Questions) != 1 {
+		t.Fatalf("want one question, got %+v", out)
 	}
 
 	// An unrelated message drops the question, and says so.
@@ -344,21 +322,6 @@ func TestDeletingForgetsLabel(t *testing.T) {
 	}
 }
 
-func TestSavedFoodSurvivesDuplicateQuestion(t *testing.T) {
-	f := setup(t)
-	e := f.scan(alice, noon, "Солети", 370)
-
-	asked := f.say(alice, noon, food.Change{Action: food.ActionAdd, FoodID: e.ID, EntryID: e.ID, EatenGrams: 60})
-	if asked.ChoiceID == 0 {
-		t.Fatalf("want buttons, got %+v", asked)
-	}
-	out, err := f.tracker.Choose(context.Background(), alice, asked.ChoiceID, ChoiceAdd, noon)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.wantTotals(out.Day, 370+222, 16)
-}
-
 func TestLabelNeedsPhoto(t *testing.T) {
 	f := setup(t)
 	claim := cheese(100)
@@ -377,6 +340,33 @@ func TestLabelNeedsPhoto(t *testing.T) {
 	claim.Name = "Bar"
 	if got := f.say(alice, noon, claim).Added[0].Source; got != food.SourceLabel {
 		t.Errorf("answered label stored as %s", got)
+	}
+}
+
+func TestDeleteByNumber(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	for _, grams := range []float64{10, 20, 30, 40} {
+		f.say(alice, noon, cheese(grams))
+	}
+	f.say(bob, noon, cheese(100))
+
+	ref := food.MessageRef{ChatID: alice, MessageID: 500}
+	for _, bad := range [][]int{{0}, {-1}, {5}, {1, 5}} {
+		if _, err := f.tracker.Delete(ctx, alice, ref, noon, bad); !errors.Is(err, ErrNoSuchNumber) {
+			t.Errorf("delete %v: err = %v, want ErrNoSuchNumber", bad, err)
+		}
+	}
+
+	out, err := f.tracker.Delete(ctx, alice, ref, noon, []int{3, 1, 3})
+	if err != nil || len(out.Deleted) != 2 {
+		t.Fatalf("deleted = %+v, err = %v", out.Deleted, err)
+	}
+	f.wantTotals(out.Day, 240, 15) // 20g and 40g are left
+
+	// Numbers have shifted: a redelivered command must not delete the next entry.
+	if _, err := f.tracker.Delete(ctx, alice, ref, noon, []int{1}); !errors.Is(err, ErrProcessed) {
+		t.Errorf("redelivered: err = %v, want ErrProcessed", err)
 	}
 }
 

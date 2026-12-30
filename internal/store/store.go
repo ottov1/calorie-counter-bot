@@ -14,14 +14,14 @@ import (
 	"calcnt/internal/food"
 )
 
-var (
-	// ErrProcessed means this message was already saved (Telegram redelivery).
-	ErrProcessed = errors.New("message already processed")
-	// ErrNoPending means the question was already answered or replaced.
-	ErrNoPending = errors.New("question no longer open")
-)
+// ErrProcessed means this message was already saved (Telegram redelivery).
+var ErrProcessed = errors.New("message already processed")
 
 const schema = `
+-- The bot whose message IDs this file holds. At most one row.
+CREATE TABLE IF NOT EXISTS bot (
+	id INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS users (
 	id             INTEGER PRIMARY KEY,
 	kcal_target    REAL NOT NULL,
@@ -85,6 +85,37 @@ func Open(path string) (*Store, error) {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// UseBot forgets message IDs that belong to another bot.
+//
+// Every bot numbers its messages from 1. With a copied database, new messages
+// would look like ones that were already saved.
+func (s *Store) UseBot(ctx context.Context, botID int64) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		var known int64
+		err := tx.QueryRowContext(ctx, `SELECT id FROM bot`).Scan(&known)
+		if err == nil && known == botID {
+			return nil
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+
+		// Files from before this table existed belong to the current bot.
+		statements := []string{`DELETE FROM bot`}
+		if known != 0 {
+			statements = append(statements, `DELETE FROM processed`, `DELETE FROM message_entries`)
+		}
+		for _, stmt := range statements {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return err
+			}
+		}
+
+		_, err = tx.ExecContext(ctx, `INSERT INTO bot (id) VALUES (?)`, botID)
+		return err
+	})
+}
 
 // User returns the user, creating it with default targets on first contact.
 func (s *Store) User(ctx context.Context, id int64, timezone string) (food.User, error) {
@@ -222,12 +253,11 @@ func (s *Store) Pending(ctx context.Context, userID int64, day string) (*food.Pe
 	return &p, nil
 }
 
-// Commit is everything one user action changes.
+// Commit is everything one message changes.
 type Commit struct {
 	UserID  int64
 	Day     string
-	Message *food.MessageRef // nil for button presses
-	Answers int64            // pending ID a button press answers, 0 otherwise
+	Message food.MessageRef
 
 	Added   []food.Entry
 	Edited  []food.Entry
@@ -237,10 +267,10 @@ type Commit struct {
 }
 
 // Save applies a commit completely or not at all.
-// It fills in the IDs of c.Added and c.Pending.
+// It fills in the IDs of c.Added.
 func (s *Store) Save(ctx context.Context, c *Commit) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		if err := claim(ctx, tx, c); err != nil {
+		if err := claim(ctx, tx, c.Message); err != nil {
 			return err
 		}
 
@@ -258,22 +288,23 @@ func (s *Store) Save(ctx context.Context, c *Commit) error {
 	})
 }
 
-// claim makes sure a message or a button press only takes effect once.
-func claim(ctx context.Context, tx *sql.Tx, c *Commit) error {
-	if c.Message != nil {
-		res, err := tx.ExecContext(ctx, `INSERT INTO processed (chat_id, message_id) VALUES (?, ?) ON CONFLICT DO NOTHING`,
-			c.Message.ChatID, c.Message.MessageID)
-		if err := requireRow(res, err, ErrProcessed); err != nil {
-			return err
-		}
+// claim makes sure a message only takes effect once.
+func claim(ctx context.Context, tx *sql.Tx, ref food.MessageRef) error {
+	res, err := tx.ExecContext(ctx, `INSERT INTO processed (chat_id, message_id) VALUES (?, ?) ON CONFLICT DO NOTHING`,
+		ref.ChatID, ref.MessageID)
+	if err != nil {
+		return err
 	}
 
-	if c.Answers == 0 {
-		return nil
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrProcessed
 	}
 
-	res, err := tx.ExecContext(ctx, `DELETE FROM pending WHERE id = ? AND user_id = ?`, c.Answers, c.UserID)
-	return requireRow(res, err, ErrNoPending)
+	return nil
 }
 
 func saveEntries(ctx context.Context, tx *sql.Tx, c *Commit) error {
@@ -311,11 +342,7 @@ func saveEntries(ctx context.Context, tx *sql.Tx, c *Commit) error {
 		}
 	}
 
-	if c.Message == nil {
-		return nil
-	}
-
-	return link(ctx, tx, *c.Message, touched)
+	return link(ctx, tx, c.Message, touched)
 }
 
 // savePending replaces the user's open question with the new one, if any.
@@ -332,13 +359,8 @@ func savePending(ctx context.Context, tx *sql.Tx, c *Commit) error {
 		return err
 	}
 
-	res, err := tx.ExecContext(ctx, `INSERT INTO pending (user_id, day, text, changes) VALUES (?, ?, ?, ?)`,
+	_, err = tx.ExecContext(ctx, `INSERT INTO pending (user_id, day, text, changes) VALUES (?, ?, ?, ?)`,
 		c.UserID, c.Day, c.Pending.Text, string(changes))
-	if err != nil {
-		return err
-	}
-
-	c.Pending.ID, err = res.LastInsertId()
 	return err
 }
 
@@ -361,23 +383,6 @@ type execer interface {
 func setTargets(ctx context.Context, db execer, userID int64, t food.Targets) error {
 	_, err := db.ExecContext(ctx, `UPDATE users SET kcal_target = ?, protein_target = ? WHERE id = ?`, t.Kcal, t.Protein, userID)
 	return err
-}
-
-// requireRow returns missing if the statement touched no row.
-func requireRow(res sql.Result, err, missing error) error {
-	if err != nil {
-		return err
-	}
-
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return missing
-	}
-
-	return nil
 }
 
 func (s *Store) inTx(ctx context.Context, fn func(*sql.Tx) error) error {

@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"calcnt/internal/food"
-	"calcnt/internal/telegram"
 	"calcnt/internal/tracker"
 )
 
@@ -22,7 +21,9 @@ I remember labels: after one photo, "60g <name>" is enough.
 To fix something, just write it: "i ate half of it", "it was 40g", "delete the eggs". Reply to one of my messages to pick an older entry from today.
 
 /today – food and totals
+/delete 3 – remove entry 3 of that list
 /undo – remove the latest entry
+/labels – labels I remember
 /target 1800 100 – daily kcal and protein
 /timezone Europe/Stockholm
 
@@ -35,24 +36,22 @@ A new day starts at 02:00.`
 	textUnsupported    = "I only understand text and photos."
 	textNoEdits        = `I don't see edited messages. Send the fix as a new message, e.g. "it was 40g".`
 	textUnknownCommand = "Unknown command. Try /help."
+	textDeleteUsage    = "Usage: /delete 3, or /delete 3 5 for several"
+	textNoLabels       = "No labels yet. Send a photo of a nutrition label and I'll remember it."
 	textTargetUsage    = "Usage: /target 1800 100 (kcal, then grams of protein)"
 	textTimezoneUsage  = "Usage: /timezone Europe/Stockholm"
 
 	nameHint = "What is it called? I'll remember it for next time."
 	fixHint  = `Wrong amount? Write e.g. "half" or "300g".`
 
-	buttonAdd     = "Add another"
-	buttonReplace = "Replace"
-
-	choiceSeparator = ":"
-	wholePortion    = 1
-	smallAmount     = 10 // below this, show one decimal
+	wholePortion = 1
+	smallAmount  = 10 // below this, show one decimal
 )
 
 var errorTexts = map[error]string{
 	tracker.ErrOtherDay:      "That entry is from another day. I can only change today's.",
-	tracker.ErrNoQuestion:    "That question is no longer open.",
 	tracker.ErrNothingToUndo: "Nothing logged today.",
+	tracker.ErrNoSuchNumber:  "There is no entry with that number, nothing was removed. See /today.",
 	tracker.ErrBadTimezone:   "I don't know that timezone. " + textTimezoneUsage,
 	tracker.ErrBadTargets:    "Those goals look wrong. " + textTargetUsage,
 }
@@ -91,7 +90,7 @@ func outcomeText(o tracker.Outcome) string {
 		lines = append(lines, "✎ "+entryText(e))
 	}
 	for _, e := range o.Deleted {
-		lines = append(lines, "− "+e.Name+" removed")
+		lines = append(lines, removedText(e))
 	}
 
 	if o.Note != "" {
@@ -115,17 +114,44 @@ func outcomeText(o tracker.Outcome) string {
 	return strings.Join(lines, "\n") + "\n\n" + summaryText(o.Day)
 }
 
+// deletedText shows the list again, because the numbers have shifted.
+func deletedText(o tracker.Outcome) string {
+	lines := make([]string, 0, len(o.Deleted))
+	for _, e := range o.Deleted {
+		lines = append(lines, removedText(e))
+	}
+
+	return strings.Join(lines, "\n") + "\n\n" + dayText(o.Day)
+}
+
+func removedText(e food.Entry) string { return "− " + e.Name + " removed" }
+
+// dayText numbers the entries for /delete.
 func dayText(d tracker.Day) string {
 	if len(d.Entries) == 0 {
 		return "Nothing logged today.\n\n" + summaryText(d)
 	}
 
 	lines := make([]string, 0, len(d.Entries))
-	for _, e := range d.Entries {
-		lines = append(lines, "• "+entryText(e))
+	for i, e := range d.Entries {
+		lines = append(lines, fmt.Sprintf("%d. %s", i+1, entryText(e)))
 	}
 
 	return strings.Join(lines, "\n") + "\n\n" + summaryText(d)
+}
+
+// labelsText has no numbers: /delete counts today's list, not this one.
+func labelsText(labels []food.Saved) string {
+	if len(labels) == 0 {
+		return textNoLabels
+	}
+
+	lines := []string{"Remembered labels, per 100g:"}
+	for _, l := range labels {
+		lines = append(lines, fmt.Sprintf("• %s: %s kcal, %sg protein", l.Name, number(l.KcalPer100g), number(l.ProteinPer100g)))
+	}
+
+	return strings.Join(lines, "\n")
 }
 
 // entryText marks everything not based on a label with "~".
@@ -170,29 +196,4 @@ func number(v float64) string {
 	}
 
 	return strconv.FormatFloat(v, 'f', 0, 64)
-}
-
-func choiceButtons(pendingID int64) []telegram.Button {
-	if pendingID == 0 {
-		return nil
-	}
-
-	encode := func(c tracker.Choice) string {
-		return string(c) + choiceSeparator + strconv.FormatInt(pendingID, 10)
-	}
-
-	return []telegram.Button{
-		{Text: buttonAdd, Data: encode(tracker.ChoiceAdd)},
-		{Text: buttonReplace, Data: encode(tracker.ChoiceReplace)},
-	}
-}
-
-func decodeChoice(data string) (choice tracker.Choice, pendingID int64, ok bool) {
-	name, id, _ := strings.Cut(data, choiceSeparator)
-	pendingID, err := strconv.ParseInt(id, 10, 64)
-
-	choice = tracker.Choice(name)
-	known := choice == tracker.ChoiceAdd || choice == tracker.ChoiceReplace
-
-	return choice, pendingID, err == nil && known
 }

@@ -13,6 +13,8 @@ const (
 	cmdStart    = "start"
 	cmdHelp     = "help"
 	cmdToday    = "today"
+	cmdDelete   = "delete"
+	cmdLabels   = "labels"
 	cmdUndo     = "undo"
 	cmdTarget   = "target"
 	cmdTimezone = "timezone"
@@ -22,7 +24,9 @@ const (
 func Commands() []telegram.Command {
 	return []telegram.Command{
 		{Name: cmdToday, Description: "Show today's food and totals"},
+		{Name: cmdDelete, Description: "Remove entries by number, e.g. /delete 3"},
 		{Name: cmdUndo, Description: "Remove the latest entry"},
+		{Name: cmdLabels, Description: "Show remembered labels"},
 		{Name: cmdTarget, Description: "Set daily goals, e.g. /target 1800 100"},
 		{Name: cmdTimezone, Description: "Set timezone, e.g. /timezone Europe/Stockholm"},
 		{Name: cmdHelp, Description: "How this works"},
@@ -47,6 +51,10 @@ func (b *Bot) onCommand(ctx context.Context, m telegram.Message, name string, ar
 	switch name {
 	case cmdToday:
 		text, err = b.today(ctx, m)
+	case cmdDelete:
+		text, err = b.delete(ctx, m, args)
+	case cmdLabels:
+		text, err = b.labels(ctx, m)
 	case cmdUndo:
 		text, err = b.undo(ctx, m)
 	case cmdTarget:
@@ -70,6 +78,31 @@ func (b *Bot) onCommand(ctx context.Context, m telegram.Message, name string, ar
 func (b *Bot) today(ctx context.Context, m telegram.Message) (string, error) {
 	day, err := b.tracker.Today(ctx, m.From.ID, m.SentAt())
 	return dayText(day), err
+}
+
+// delete handles "/delete 3" and "/delete 3 5". Without numbers it shows the list.
+func (b *Bot) delete(ctx context.Context, m telegram.Message, args []string) (string, error) {
+	if len(args) == 0 {
+		day, err := b.tracker.Today(ctx, m.From.ID, m.SentAt())
+		return textDeleteUsage + "\n\n" + dayText(day), err
+	}
+
+	numbers := make([]int, 0, len(args))
+	for _, arg := range args {
+		n, err := strconv.Atoi(strings.Trim(arg, ",."))
+		if err != nil {
+			return textDeleteUsage, nil
+		}
+		numbers = append(numbers, n)
+	}
+
+	out, err := b.tracker.Delete(ctx, m.From.ID, refOf(m), m.SentAt(), numbers)
+	return deletedText(out), err
+}
+
+func (b *Bot) labels(ctx context.Context, m telegram.Message) (string, error) {
+	labels, err := b.tracker.Labels(ctx, m.From.ID)
+	return labelsText(labels), err
 }
 
 func (b *Bot) undo(ctx context.Context, m telegram.Message) (string, error) {

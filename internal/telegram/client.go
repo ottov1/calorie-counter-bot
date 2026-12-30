@@ -10,10 +10,14 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 const (
+	maxTextLength = 4096 // per message, set by Telegram
+
 	defaultBaseURL = "https://api.telegram.org"
 
 	pollTimeout    = 50 * time.Second // Telegram holds the request until something arrives
@@ -80,27 +84,10 @@ type Message struct {
 // SentAt is when the user sent the message, not when it was fetched.
 func (m Message) SentAt() time.Time { return time.Unix(m.Date, 0) }
 
-type CallbackQuery struct {
-	ID      string   `json:"id"`
-	From    User     `json:"from"`
-	Message *Message `json:"message"`
-	Data    string   `json:"data"`
-}
-
 type Update struct {
-	ID       int64          `json:"update_id"`
-	Message  *Message       `json:"message"`
-	Edited   *Message       `json:"edited_message"`
-	Callback *CallbackQuery `json:"callback_query"`
-}
-
-type Button struct {
-	Text string `json:"text"`
-	Data string `json:"callback_data"`
-}
-
-type keyboard struct {
-	Rows [][]Button `json:"inline_keyboard"`
+	ID      int64    `json:"update_id"`
+	Message *Message `json:"message"`
+	Edited  *Message `json:"edited_message"`
 }
 
 // Me returns the bot's own account and so checks the token.
@@ -117,38 +104,45 @@ func (c *Client) Updates(ctx context.Context, offset int64) ([]Update, error) {
 	err := c.call(ctx, "getUpdates", map[string]any{
 		"offset":          offset,
 		"timeout":         int(pollTimeout.Seconds()),
-		"allowed_updates": []string{"message", "edited_message", "callback_query"},
+		"allowed_updates": []string{"message", "edited_message"},
 	}, &updates)
 
 	return updates, err
 }
 
-// Send posts plain text, with an optional row of buttons.
-func (c *Client) Send(ctx context.Context, chatID int64, text string, buttons ...Button) (Message, error) {
-	params := map[string]any{"chat_id": chatID, "text": text}
-	if len(buttons) > 0 {
-		params["reply_markup"] = keyboard{Rows: [][]Button{buttons}}
+// Send posts plain text, in several messages if it is too long. It returns the last one.
+func (c *Client) Send(ctx context.Context, chatID int64, text string) (Message, error) {
+	var m Message
+	for _, part := range split(text, maxTextLength) {
+		if err := c.call(ctx, "sendMessage", map[string]any{"chat_id": chatID, "text": part}, &m); err != nil {
+			return m, err
+		}
 	}
 
-	var m Message
-	err := c.call(ctx, "sendMessage", params, &m)
+	return m, nil
+}
 
-	return m, err
+// split breaks text between lines so that each part fits the limit.
+func split(text string, limit int) []string {
+	var parts []string
+	part, size := "", 0
+
+	for line := range strings.Lines(text) {
+		n := len(utf16.Encode([]rune(line))) // Telegram counts UTF-16 units
+		if size > 0 && size+n > limit {
+			parts = append(parts, part)
+			part, size = "", 0
+		}
+		part += line
+		size += n
+	}
+
+	return append(parts, part)
 }
 
 // Typing shows "typing..." for about five seconds.
 func (c *Client) Typing(ctx context.Context, chatID int64) error {
 	return c.call(ctx, "sendChatAction", map[string]any{"chat_id": chatID, "action": actionTyping}, nil)
-}
-
-// Answer stops the spinner on a pressed button.
-func (c *Client) Answer(ctx context.Context, callbackID string) error {
-	return c.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": callbackID}, nil)
-}
-
-// ClearButtons removes the buttons below a message.
-func (c *Client) ClearButtons(ctx context.Context, chatID, messageID int64) error {
-	return c.call(ctx, "editMessageReplyMarkup", map[string]any{"chat_id": chatID, "message_id": messageID}, nil)
 }
 
 // SetCommands fills the bot's "/" menu.
