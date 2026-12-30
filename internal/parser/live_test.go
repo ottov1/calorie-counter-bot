@@ -200,6 +200,17 @@ func TestLive(t *testing.T) {
 			c := r.Changes
 			return one(r, food.ActionAdd) && c[0].KcalPer100g == 367 && c[0].Source == food.SourceLabel && c[0].Question != "" && !hasGrams(c[0])
 		}},
+		{"whole pack", Request{Entries: day, Saved: saved}, "pack.jpg", func(r Result) bool {
+			c := r.Changes
+			return one(r, food.ActionAdd) && eaten(c[0]) == 210 && near(c[0].KcalPer100g, 169.5, 1) && near(c[0].ProteinPer100g, 12.8, 0.1) &&
+				c[0].Source == food.SourceLabel && c[0].Question == "" && c[0].Assumed != ""
+		}},
+		{"half a pack", Request{Text: "half"}, "pack.jpg", func(r Result) bool {
+			return one(r, food.ActionAdd) && eaten(r.Changes[0]) == 105 && r.Changes[0].Question == ""
+		}},
+		{"part of a pack", Request{Text: "50g"}, "pack.jpg", func(r Result) bool {
+			return one(r, food.ActionAdd) && eaten(r.Changes[0]) == 50 && r.Changes[0].Question == ""
+		}},
 		{"meal photo", Request{Text: "24 cm diameter pizza"}, "pizza.jpg", func(r Result) bool {
 			return one(r, food.ActionAdd) && near(eaten(r.Changes[0]), 400, 120) && r.Changes[0].Source == food.SourceEstimate && r.Changes[0].Assumed != ""
 		}},
