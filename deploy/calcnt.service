@@ -8,6 +8,9 @@ After=network-online.target
 WorkingDirectory=%h/calcnt
 ExecStart=%h/calcnt/calcnt
 Environment=AGY_PATH=%h/.local/bin/agy
+# Without a desktop keyring, agy only finds its sign-in file (made by "agy login"
+# over SSH) when it believes it runs over SSH. Otherwise: "authentication required".
+Environment="SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22"
 Restart=on-failure
 RestartSec=10
 
