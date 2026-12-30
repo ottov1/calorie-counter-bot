@@ -16,6 +16,14 @@ Telegram -> bot -> tracker -> parser (agy, Gemini)
 
 Run one copy per token; Telegram refuses a second one.
 
+## Develop
+
+Use a second bot from @BotFather in the local `.env`, so the live one keeps running.
+
+1. Edit, `go test ./...`, then try it with `deploy/run.sh`
+2. Commit
+3. `deploy/push.sh [ssh-host]` updates the service. It backs up the database first and returns to the old version if the new one doesn't start.
+
 ## Move to another machine
 
 Stop the bot, copy `.env` and `data/`, build, start.
