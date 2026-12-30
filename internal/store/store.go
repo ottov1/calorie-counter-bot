@@ -1,0 +1,361 @@
+// Package store keeps users, entries and open questions in SQLite.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	_ "modernc.org/sqlite" // pure Go, no C compiler needed
+
+	"calcnt/internal/food"
+)
+
+var (
+	// ErrProcessed means this message was already saved (Telegram redelivery).
+	ErrProcessed = errors.New("message already processed")
+	// ErrNoPending means the question was already answered or replaced.
+	ErrNoPending = errors.New("question no longer open")
+)
+
+const schema = `
+CREATE TABLE IF NOT EXISTS users (
+	id             INTEGER PRIMARY KEY,
+	kcal_target    REAL NOT NULL,
+	protein_target REAL NOT NULL,
+	timezone       TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS entries (
+	id               INTEGER PRIMARY KEY AUTOINCREMENT,
+	user_id          INTEGER NOT NULL REFERENCES users(id),
+	day              TEXT NOT NULL,
+	name             TEXT NOT NULL,
+	whole_grams      REAL NOT NULL,
+	portion          REAL NOT NULL,
+	kcal_per_100g    REAL NOT NULL,
+	protein_per_100g REAL NOT NULL,
+	source           TEXT NOT NULL,
+	assumed          TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS entries_by_day ON entries (user_id, day);
+
+-- Saved messages, so a redelivered one is not counted twice.
+CREATE TABLE IF NOT EXISTS processed (
+	chat_id    INTEGER NOT NULL,
+	message_id INTEGER NOT NULL,
+	PRIMARY KEY (chat_id, message_id)
+);
+
+-- Which entries a chat message talks about, so replies can target them.
+CREATE TABLE IF NOT EXISTS message_entries (
+	chat_id    INTEGER NOT NULL,
+	message_id INTEGER NOT NULL,
+	entry_id   INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+	PRIMARY KEY (chat_id, message_id, entry_id)
+);
+
+-- At most one open question per user.
+CREATE TABLE IF NOT EXISTS pending (
+	id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	user_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
+	day     TEXT NOT NULL,
+	text    TEXT NOT NULL,
+	changes TEXT NOT NULL
+);`
+
+type Store struct{ db *sql.DB }
+
+func Open(path string) (*Store, error) {
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, err
+	}
+
+	// One connection serializes writers, so SQLite never reports "locked".
+	db.SetMaxOpenConns(1)
+
+	if _, err := db.Exec(schema); err != nil {
+		return nil, errors.Join(fmt.Errorf("create schema: %w", err), db.Close())
+	}
+
+	return &Store{db: db}, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+// User returns the user, creating it with default targets on first contact.
+func (s *Store) User(ctx context.Context, id int64, timezone string) (food.User, error) {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO users (id, kcal_target, protein_target, timezone) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+		id, food.DefaultKcalTarget, food.DefaultProteinTarget, timezone)
+	if err != nil {
+		return food.User{}, err
+	}
+
+	u := food.User{ID: id}
+	err = s.db.QueryRowContext(ctx, `SELECT kcal_target, protein_target, timezone FROM users WHERE id = ?`, id).
+		Scan(&u.Targets.Kcal, &u.Targets.Protein, &u.Timezone)
+
+	return u, err
+}
+
+func (s *Store) SetTimezone(ctx context.Context, userID int64, timezone string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE users SET timezone = ? WHERE id = ?`, timezone, userID)
+	return err
+}
+
+func (s *Store) SetTargets(ctx context.Context, userID int64, t food.Targets) error {
+	return setTargets(ctx, s.db, userID, t)
+}
+
+// Entries returns the user's entries for a day, oldest first.
+func (s *Store) Entries(ctx context.Context, userID int64, day string) ([]food.Entry, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, name, whole_grams, portion, kcal_per_100g, protein_per_100g, source, assumed
+		FROM entries WHERE user_id = ? AND day = ? ORDER BY id`, userID, day)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var entries []food.Entry
+	for rows.Next() {
+		var e food.Entry
+		if err := rows.Scan(&e.ID, &e.Name, &e.WholeGrams, &e.Portion, &e.KcalPer100g, &e.ProteinPer100g, &e.Source, &e.Assumed); err != nil {
+			return nil, err
+		}
+		entries = append(entries, e)
+	}
+
+	return entries, rows.Err()
+}
+
+// Processed reports whether the message was already saved.
+func (s *Store) Processed(ctx context.Context, ref food.MessageRef) (bool, error) {
+	var found bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM processed WHERE chat_id = ? AND message_id = ?)`,
+		ref.ChatID, ref.MessageID).Scan(&found)
+
+	return found, err
+}
+
+// Linked returns the IDs of the user's entries that a message talks about.
+func (s *Store) Linked(ctx context.Context, userID int64, ref food.MessageRef) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT e.id FROM message_entries m JOIN entries e ON e.id = m.entry_id
+		WHERE m.chat_id = ? AND m.message_id = ? AND e.user_id = ? ORDER BY e.id`, ref.ChatID, ref.MessageID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+
+	return ids, rows.Err()
+}
+
+// Link remembers that a message talks about these entries.
+func (s *Store) Link(ctx context.Context, ref food.MessageRef, entryIDs []int64) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error { return link(ctx, tx, ref, entryIDs) })
+}
+
+// Pending returns the open question of that day, or nil.
+func (s *Store) Pending(ctx context.Context, userID int64, day string) (*food.Pending, error) {
+	var p food.Pending
+	var changes string
+
+	err := s.db.QueryRowContext(ctx, `SELECT id, text, changes FROM pending WHERE user_id = ? AND day = ?`, userID, day).
+		Scan(&p.ID, &p.Text, &changes)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	if err := json.Unmarshal([]byte(changes), &p.Changes); err != nil {
+		return nil, fmt.Errorf("decode pending %d: %w", p.ID, err)
+	}
+
+	return &p, nil
+}
+
+// Commit is everything one user action changes.
+type Commit struct {
+	UserID  int64
+	Day     string
+	Message *food.MessageRef // nil for button presses
+	Answers int64            // pending ID a button press answers, 0 otherwise
+
+	Added   []food.Entry
+	Edited  []food.Entry
+	Deleted []int64
+	Targets *food.Targets
+	Pending *food.Pending // the new open question, if any
+}
+
+// Save applies a commit completely or not at all.
+// It fills in the IDs of c.Added and c.Pending.
+func (s *Store) Save(ctx context.Context, c *Commit) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := claim(ctx, tx, c); err != nil {
+			return err
+		}
+
+		if err := saveEntries(ctx, tx, c); err != nil {
+			return err
+		}
+
+		if c.Targets != nil {
+			if err := setTargets(ctx, tx, c.UserID, *c.Targets); err != nil {
+				return err
+			}
+		}
+
+		return savePending(ctx, tx, c)
+	})
+}
+
+// claim makes sure a message or a button press only takes effect once.
+func claim(ctx context.Context, tx *sql.Tx, c *Commit) error {
+	if c.Message != nil {
+		res, err := tx.ExecContext(ctx, `INSERT INTO processed (chat_id, message_id) VALUES (?, ?) ON CONFLICT DO NOTHING`,
+			c.Message.ChatID, c.Message.MessageID)
+		if err := requireRow(res, err, ErrProcessed); err != nil {
+			return err
+		}
+	}
+
+	if c.Answers == 0 {
+		return nil
+	}
+
+	res, err := tx.ExecContext(ctx, `DELETE FROM pending WHERE id = ? AND user_id = ?`, c.Answers, c.UserID)
+	return requireRow(res, err, ErrNoPending)
+}
+
+func saveEntries(ctx context.Context, tx *sql.Tx, c *Commit) error {
+	var touched []int64
+
+	for i := range c.Added {
+		e := &c.Added[i]
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO entries (user_id, day, name, whole_grams, portion, kcal_per_100g, protein_per_100g, source, assumed)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			c.UserID, c.Day, e.Name, e.WholeGrams, e.Portion, e.KcalPer100g, e.ProteinPer100g, e.Source, e.Assumed)
+		if err != nil {
+			return err
+		}
+		if e.ID, err = res.LastInsertId(); err != nil {
+			return err
+		}
+		touched = append(touched, e.ID)
+	}
+
+	for _, e := range c.Edited {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE entries SET name = ?, whole_grams = ?, portion = ?, kcal_per_100g = ?, protein_per_100g = ?, source = ?, assumed = ?
+			WHERE id = ? AND user_id = ?`,
+			e.Name, e.WholeGrams, e.Portion, e.KcalPer100g, e.ProteinPer100g, e.Source, e.Assumed, e.ID, c.UserID)
+		if err != nil {
+			return err
+		}
+		touched = append(touched, e.ID)
+	}
+
+	for _, id := range c.Deleted {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM entries WHERE id = ? AND user_id = ?`, id, c.UserID); err != nil {
+			return err
+		}
+	}
+
+	if c.Message == nil {
+		return nil
+	}
+
+	return link(ctx, tx, *c.Message, touched)
+}
+
+// savePending replaces the user's open question with the new one, if any.
+func savePending(ctx context.Context, tx *sql.Tx, c *Commit) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM pending WHERE user_id = ?`, c.UserID); err != nil {
+		return err
+	}
+	if c.Pending == nil {
+		return nil
+	}
+
+	changes, err := json.Marshal(c.Pending.Changes)
+	if err != nil {
+		return err
+	}
+
+	res, err := tx.ExecContext(ctx, `INSERT INTO pending (user_id, day, text, changes) VALUES (?, ?, ?, ?)`,
+		c.UserID, c.Day, c.Pending.Text, string(changes))
+	if err != nil {
+		return err
+	}
+
+	c.Pending.ID, err = res.LastInsertId()
+	return err
+}
+
+func link(ctx context.Context, tx *sql.Tx, ref food.MessageRef, entryIDs []int64) error {
+	for _, id := range entryIDs {
+		_, err := tx.ExecContext(ctx, `INSERT INTO message_entries (chat_id, message_id, entry_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`,
+			ref.ChatID, ref.MessageID, id)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func setTargets(ctx context.Context, db execer, userID int64, t food.Targets) error {
+	_, err := db.ExecContext(ctx, `UPDATE users SET kcal_target = ?, protein_target = ? WHERE id = ?`, t.Kcal, t.Protein, userID)
+	return err
+}
+
+// requireRow returns missing if the statement touched no row.
+func requireRow(res sql.Result, err, missing error) error {
+	if err != nil {
+		return err
+	}
+
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return missing
+	}
+
+	return nil
+}
+
+func (s *Store) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+
+	if err := fn(tx); err != nil {
+		return errors.Join(err, tx.Rollback())
+	}
+
+	return tx.Commit()
+}

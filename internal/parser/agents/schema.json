@@ -1,0 +1,33 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["changes", "answer"],
+  "properties": {
+    "changes": {
+      "type": "array",
+      "description": "One item per food or request. Empty if the message has none.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action"],
+        "properties": {
+          "action": {"type": "string", "enum": ["add", "edit", "delete", "target"]},
+          "entry_id": {"type": "integer", "description": "edit/delete: the entry to change. add: the entry of the same food already logged today, if any"},
+          "name": {"type": "string", "description": "short food name, without amounts"},
+          "eaten_grams": {"type": "number", "description": "weight actually eaten"},
+          "whole_grams": {"type": "number", "description": "weight of the whole item, when a share of it was eaten or its size is corrected"},
+          "portion": {"type": "number", "description": "share of the whole item eaten, e.g. 0.5"},
+          "kcal_per_100g": {"type": "number"},
+          "protein_per_100g": {"type": "number"},
+          "source": {"type": "string", "enum": ["label", "estimate"]},
+          "assumed": {"type": "string", "description": "amount you had to guess, in a few words"},
+          "question": {"type": "string", "description": "short question, only if the change can't be made without an answer"},
+          "kcal_target": {"type": "number"},
+          "protein_target": {"type": "number"}
+        }
+      }
+    },
+    "answer": {"type": "string", "enum": ["no_question", "answered", "not_answered"]},
+    "note": {"type": "string", "description": "short remark for the user, only if a stated size clearly contradicts the photo"}
+  }
+}

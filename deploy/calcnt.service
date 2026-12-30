@@ -1,0 +1,15 @@
+# ~/.config/systemd/user/calcnt.service
+# systemctl --user enable --now calcnt && loginctl enable-linger
+[Unit]
+Description=calcnt Telegram bot
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/calcnt
+ExecStart=%h/calcnt/calcnt
+Environment=AGY_PATH=%h/.local/bin/agy
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

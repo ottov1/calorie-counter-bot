@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- ~/Library/LaunchAgents/calcnt.plist, then: launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/calcnt.plist -->
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>calcnt</string>
+	<key>WorkingDirectory</key><string>/Users/YOU/calcnt</string>
+	<key>ProgramArguments</key><array><string>/Users/YOU/calcnt/calcnt</string></array>
+	<key>EnvironmentVariables</key><dict><key>AGY_PATH</key><string>/Users/YOU/.local/bin/agy</string></dict>
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+	<key>StandardErrorPath</key><string>/Users/YOU/calcnt/data/calcnt.log</string>
+</dict>
+</plist>

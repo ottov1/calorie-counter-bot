@@ -1,0 +1,37 @@
+# calcnt
+
+Telegram bot that tracks calories and protein from text and photos.
+
+```
+Telegram -> bot -> tracker -> parser (agy, Gemini)
+                          \-> store  (SQLite)
+```
+
+## Run
+
+1. Install `agy` and sign in: `agy login`
+2. `cp .env.example .env` and add the token from @BotFather
+3. `go build ./cmd/calcnt && ./calcnt`
+4. Message the bot, put the ID it replies with in `ALLOWED_USERS`, restart
+
+Run one copy per token; Telegram refuses a second one.
+
+## Move to another machine
+
+Stop the bot, copy `.env` and `data/`, build, start.
+For Linux: `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./cmd/calcnt`
+
+Service files are in `deploy/`. Adjust the paths first.
+
+## Good to know
+
+- A day starts at 02:00 in the user's timezone. Corrections only reach the current day.
+- Photos go to Google through `agy`. The local copies are deleted after each message, including the one `agy conversations clean` leaves behind.
+- `/undo` removes the latest entry; it does not revert a correction.
+
+## Test
+
+```
+go test ./...
+LIVE=1 go test ./internal/parser -run Live -parallel 6   # real model, uses quota
+```

@@ -1,0 +1,101 @@
+package bot
+
+import (
+	"context"
+	"strconv"
+	"strings"
+
+	"calcnt/internal/food"
+	"calcnt/internal/telegram"
+)
+
+const (
+	cmdStart    = "start"
+	cmdHelp     = "help"
+	cmdToday    = "today"
+	cmdUndo     = "undo"
+	cmdTarget   = "target"
+	cmdTimezone = "timezone"
+)
+
+// Commands is the bot's "/" menu.
+func Commands() []telegram.Command {
+	return []telegram.Command{
+		{Name: cmdToday, Description: "Show today's food and totals"},
+		{Name: cmdUndo, Description: "Remove the latest entry"},
+		{Name: cmdTarget, Description: "Set daily goals, e.g. /target 1800 100"},
+		{Name: cmdTimezone, Description: "Set timezone, e.g. /timezone Europe/Stockholm"},
+		{Name: cmdHelp, Description: "How this works"},
+	}
+}
+
+// parseCommand splits "/target@mybot 1800 100" into "target" and its arguments.
+func parseCommand(text string) (name string, args []string, ok bool) {
+	fields := strings.Fields(text)
+	if len(fields) == 0 || !strings.HasPrefix(fields[0], "/") {
+		return "", nil, false
+	}
+
+	name, _, _ = strings.Cut(strings.TrimPrefix(fields[0], "/"), "@")
+	return strings.ToLower(name), fields[1:], true
+}
+
+func (b *Bot) onCommand(ctx context.Context, m telegram.Message, name string, args []string) {
+	var text string
+	var err error
+
+	switch name {
+	case cmdToday:
+		text, err = b.today(ctx, m)
+	case cmdUndo:
+		text, err = b.undo(ctx, m)
+	case cmdTarget:
+		text, err = b.target(ctx, m, args)
+	case cmdTimezone:
+		text, err = b.timezone(ctx, m, args)
+	case cmdStart, cmdHelp:
+		text = textHelp
+	default:
+		text = textUnknownCommand
+	}
+
+	if err != nil {
+		b.fail(ctx, m.Chat.ID, err)
+		return
+	}
+
+	b.send(ctx, m.Chat.ID, text)
+}
+
+func (b *Bot) today(ctx context.Context, m telegram.Message) (string, error) {
+	day, err := b.tracker.Today(ctx, m.From.ID, m.SentAt())
+	return dayText(day), err
+}
+
+func (b *Bot) undo(ctx context.Context, m telegram.Message) (string, error) {
+	out, err := b.tracker.Undo(ctx, m.From.ID, refOf(m), m.SentAt())
+	return outcomeText(out), err
+}
+
+func (b *Bot) target(ctx context.Context, m telegram.Message, args []string) (string, error) {
+	if len(args) != 2 {
+		return textTargetUsage, nil
+	}
+
+	kcal, kcalErr := strconv.ParseFloat(args[0], 64)
+	protein, proteinErr := strconv.ParseFloat(args[1], 64)
+	if kcalErr != nil || proteinErr != nil {
+		return textTargetUsage, nil
+	}
+
+	day, err := b.tracker.SetTargets(ctx, m.From.ID, food.Targets{Kcal: kcal, Protein: protein}, m.SentAt())
+	return summaryText(day), err
+}
+
+func (b *Bot) timezone(ctx context.Context, m telegram.Message, args []string) (string, error) {
+	if len(args) != 1 {
+		return textTimezoneUsage, nil
+	}
+
+	return "Timezone set to " + args[0] + ".", b.tracker.SetTimezone(ctx, m.From.ID, args[0])
+}

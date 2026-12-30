@@ -1,0 +1,188 @@
+package bot
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"calcnt/internal/food"
+	"calcnt/internal/telegram"
+	"calcnt/internal/tracker"
+)
+
+const (
+	textHelp = `Send me what you eat:
+• "100g cheese" or "2 eggs and 25g almonds"
+• a photo of a nutrition label, with the amount as caption: "50g"
+• a photo of your meal
+
+To fix something, just write it: "i ate half of it", "it was 40g", "delete the eggs". Reply to one of my messages to pick an older entry from today.
+
+/today – food and totals
+/undo – remove the latest entry
+/target 1800 100 – daily kcal and protein
+/timezone Europe/Stockholm
+
+A new day starts at 02:00.`
+
+	textFailed         = "Something went wrong, nothing was saved. Please send it again."
+	textNoFood         = "I found no food or correction in that."
+	textOneByOne       = "One photo at a time, please. Nothing was saved."
+	textNoFiles        = "Please send it as a photo, not as a file."
+	textUnsupported    = "I only understand text and photos."
+	textNoEdits        = `I don't see edited messages. Send the fix as a new message, e.g. "it was 40g".`
+	textUnknownCommand = "Unknown command. Try /help."
+	textTargetUsage    = "Usage: /target 1800 100 (kcal, then grams of protein)"
+	textTimezoneUsage  = "Usage: /timezone Europe/Stockholm"
+
+	fixHint = `Wrong amount? Write e.g. "half" or "300g".`
+
+	buttonAdd     = "Add another"
+	buttonReplace = "Replace"
+
+	choiceSeparator = ":"
+	wholePortion    = 1
+	smallAmount     = 10 // below this, show one decimal
+)
+
+var errorTexts = map[error]string{
+	tracker.ErrOtherDay:      "That entry is from another day. I can only change today's.",
+	tracker.ErrNoQuestion:    "That question is no longer open.",
+	tracker.ErrNothingToUndo: "Nothing logged today.",
+	tracker.ErrBadTimezone:   "I don't know that timezone. " + textTimezoneUsage,
+	tracker.ErrBadTargets:    "Those goals look wrong. " + textTargetUsage,
+}
+
+// rootOf finds the known error inside a wrapped one.
+func rootOf(err error) error {
+	for known := range errorTexts {
+		if errors.Is(err, known) {
+			return known
+		}
+	}
+
+	return nil
+}
+
+func strangerText(userID int64) string {
+	return fmt.Sprintf("This bot is private. To get access, ask its owner to add your ID: %d", userID)
+}
+
+// outcomeText lists what changed, then the totals:
+//
+//   - Cheese, 100g: ~402 kcal, ~25g protein
+//
+//     Today: 402/1800 kcal (1398 left)
+//     Protein: 25/100g (75 left)
+func outcomeText(o tracker.Outcome) string {
+	var lines []string
+	hint := false
+
+	for _, e := range o.Added {
+		lines = append(lines, "+ "+entryText(e))
+		hint = hint || e.Assumed != ""
+	}
+	for _, e := range o.Edited {
+		lines = append(lines, "✎ "+entryText(e))
+	}
+	for _, e := range o.Deleted {
+		lines = append(lines, "− "+e.Name+" removed")
+	}
+
+	if o.Note != "" {
+		lines = append(lines, "Note: "+o.Note)
+	}
+	if hint {
+		lines = append(lines, fixHint)
+	}
+	for _, name := range o.Dropped {
+		lines = append(lines, "Not saved: "+name+" (my question wasn't answered)")
+	}
+	lines = append(lines, o.Questions...)
+
+	if len(lines) == 0 {
+		lines = append(lines, textNoFood)
+	}
+
+	return strings.Join(lines, "\n") + "\n\n" + summaryText(o.Day)
+}
+
+func dayText(d tracker.Day) string {
+	if len(d.Entries) == 0 {
+		return "Nothing logged today.\n\n" + summaryText(d)
+	}
+
+	lines := make([]string, 0, len(d.Entries))
+	for _, e := range d.Entries {
+		lines = append(lines, "• "+entryText(e))
+	}
+
+	return strings.Join(lines, "\n") + "\n\n" + summaryText(d)
+}
+
+// entryText marks everything not read from a label with "~".
+func entryText(e food.Entry) string {
+	approx := "~"
+	if e.Source == food.SourceLabel {
+		approx = ""
+	}
+
+	amount := number(e.Grams()) + "g"
+	if e.Portion != wholePortion {
+		amount += fmt.Sprintf(" (%s × %sg)", strconv.FormatFloat(e.Portion, 'g', 2, 64), number(e.WholeGrams))
+	}
+	if e.Assumed != "" {
+		amount += " (" + e.Assumed + ")"
+	}
+
+	return fmt.Sprintf("%s, %s: %s%s kcal, %s%sg protein", e.Name, amount, approx, number(e.Kcal()), approx, number(e.Protein()))
+}
+
+func summaryText(d tracker.Day) string {
+	return fmt.Sprintf("Today: %.0f/%.0f kcal (%s)\nProtein: %.0f/%.0fg (%s)",
+		d.Kcal, d.Targets.Kcal, leftText(d.Targets.Kcal-d.Kcal),
+		d.Protein, d.Targets.Protein, leftText(d.Targets.Protein-d.Protein))
+}
+
+func leftText(left float64) string {
+	if left < 0 {
+		return fmt.Sprintf("%.0f over", -left)
+	}
+
+	return fmt.Sprintf("%.0f left", left)
+}
+
+// number keeps one decimal for small values: 5.3, but 145.
+func number(v float64) string {
+	if v < smallAmount {
+		return strings.TrimSuffix(strconv.FormatFloat(v, 'f', 1, 64), ".0")
+	}
+
+	return strconv.FormatFloat(v, 'f', 0, 64)
+}
+
+func choiceButtons(pendingID int64) []telegram.Button {
+	if pendingID == 0 {
+		return nil
+	}
+
+	encode := func(c tracker.Choice) string {
+		return string(c) + choiceSeparator + strconv.FormatInt(pendingID, 10)
+	}
+
+	return []telegram.Button{
+		{Text: buttonAdd, Data: encode(tracker.ChoiceAdd)},
+		{Text: buttonReplace, Data: encode(tracker.ChoiceReplace)},
+	}
+}
+
+func decodeChoice(data string) (choice tracker.Choice, pendingID int64, ok bool) {
+	name, id, _ := strings.Cut(data, choiceSeparator)
+	pendingID, err := strconv.ParseInt(id, 10, 64)
+
+	choice = tracker.Choice(name)
+	known := choice == tracker.ChoiceAdd || choice == tracker.ChoiceReplace
+
+	return choice, pendingID, err == nil && known
+}
