@@ -101,7 +101,7 @@ func (b *Bot) delete(ctx context.Context, m telegram.Message, args []string) (st
 	}
 
 	out, err := b.tracker.Delete(ctx, m.From.ID, refOf(m), m.SentAt(), numbers)
-	return deletedText(out), err
+	return outcomeText(out), err
 }
 
 // parseNumbers reads "3 5" and "3, 5".

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,7 +20,7 @@ const (
 
 I remember labels: after one photo, "60g <name>" is enough.
 
-To fix something, just write it: "i ate half of it", "it was 40g", "delete the eggs". Reply to one of my messages to pick an older entry from today.
+To fix the latest entry, just write it: "i ate half of it", "it was 40g". For an older one from today use its number, "change 2 to 100 grams", or reply to its message.
 
 /today – food and totals
 /weight – weight trend. To save it, write "weight 78.3 kg"
@@ -80,21 +81,23 @@ func strangerText(userID int64) string {
 
 // outcomeText lists what changed, then the totals:
 //
-//   - Cheese, 100g: ~402 kcal, ~25g protein
+//   - 1. Cheese, 100g: ~402 kcal, ~25g protein
 //
 //     Today: 402/1800 kcal (1398 left)
 //     Protein: 25/100g (75 left)
+//
+// A delete shifts the numbers, so then the whole list follows.
 func outcomeText(o tracker.Outcome) string {
 	var lines []string
 	hint, unnamed := false, false
 
 	for _, e := range o.Added {
-		lines = append(lines, "+ "+entryText(e))
+		lines = append(lines, "+ "+numberedText(o.Day, e))
 		hint = hint || e.Assumed != ""
 		unnamed = unnamed || e.Name == food.Unnamed
 	}
 	for _, e := range o.Edited {
-		lines = append(lines, "✎ "+entryText(e))
+		lines = append(lines, "✎ "+numberedText(o.Day, e))
 	}
 	for _, e := range o.Deleted {
 		lines = append(lines, removedText(e))
@@ -122,7 +125,18 @@ func outcomeText(o tracker.Outcome) string {
 		lines = append(lines, textNoFood)
 	}
 
-	return strings.Join(lines, "\n") + "\n\n" + summaryText(o.Day)
+	totals := summaryText(o.Day)
+	if len(o.Deleted) > 0 {
+		totals = dayText(o.Day)
+	}
+
+	return strings.Join(lines, "\n") + "\n\n" + totals
+}
+
+// numberedText puts the entry's /today number in front, for "change 2 to 100g".
+func numberedText(d tracker.Day, e food.Entry) string {
+	at := slices.IndexFunc(d.Entries, func(other food.Entry) bool { return other.ID == e.ID })
+	return fmt.Sprintf("%d. %s", at+1, entryText(e))
 }
 
 func weightText(kg float64) string {
@@ -170,16 +184,6 @@ func trendText(t *tracker.Trend) string {
 // tens rounds to 10, so an estimate doesn't look exact.
 func tens(v float64) float64 { return math.Round(v/10) * 10 }
 
-// deletedText shows the list again, because the numbers have shifted.
-func deletedText(o tracker.Outcome) string {
-	lines := make([]string, 0, len(o.Deleted))
-	for _, e := range o.Deleted {
-		lines = append(lines, removedText(e))
-	}
-
-	return strings.Join(lines, "\n") + "\n\n" + dayText(o.Day)
-}
-
 func removedText(e tracker.Removed) string {
 	text := "− " + e.Name + " removed"
 	if e.LabelKept {
@@ -189,15 +193,15 @@ func removedText(e tracker.Removed) string {
 	return text
 }
 
-// dayText numbers the entries for /delete.
+// dayText numbers the entries, to edit or delete them by.
 func dayText(d tracker.Day) string {
 	if len(d.Entries) == 0 {
 		return "Nothing logged today.\n\n" + summaryText(d)
 	}
 
 	lines := make([]string, 0, len(d.Entries))
-	for i, e := range d.Entries {
-		lines = append(lines, fmt.Sprintf("%d. %s", i+1, entryText(e)))
+	for _, e := range d.Entries {
+		lines = append(lines, numberedText(d, e))
 	}
 
 	return strings.Join(lines, "\n") + "\n\n" + summaryText(d)

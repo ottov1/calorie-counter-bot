@@ -104,7 +104,7 @@ func TestFoodReply(t *testing.T) {
 	b, tg, _ := setup(t)
 	b.onMessage(context.Background(), message(1, owner, "100g cheese"))
 
-	want := "+ Cheese, 100g: ~402 kcal, ~25g protein\n\nToday: 402/1800 kcal (1398 left)\nProtein: 25/100g (75 left)"
+	want := "+ 1. Cheese, 100g: ~402 kcal, ~25g protein\n\nToday: 402/1800 kcal (1398 left)\nProtein: 25/100g (75 left)"
 	if got := tg.last().text; got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
@@ -238,6 +238,49 @@ func TestNumberedList(t *testing.T) {
 	b.onMessage(ctx, message(4, owner, "/delete 2"))
 	if want := "− Cheese removed\n\n1. " + line + "\nToday: 402/"; !strings.HasPrefix(tg.last().text, want) {
 		t.Errorf("after delete = %q", tg.last().text)
+	}
+}
+
+func TestNumbersMatchToday(t *testing.T) {
+	b, tg, p := setup(t)
+	ctx := context.Background()
+	b.onMessage(ctx, message(1, owner, "100g cheese"))
+	b.onMessage(ctx, message(2, owner, "100g cheese"))
+	if want := "+ 2. Cheese, 100g"; !strings.HasPrefix(tg.last().text, want) {
+		t.Errorf("after add = %q", tg.last().text)
+	}
+
+	b.onMessage(ctx, message(3, owner, "100g cheese"))
+	p.result.Changes = []food.Change{{Action: food.ActionEdit, EntryID: p.last.Entries[1].ID, Portion: 0.5}}
+	b.onMessage(ctx, message(4, owner, "2 half"))
+	if want := "✎ 2. Cheese, 50g"; !strings.HasPrefix(tg.last().text, want) {
+		t.Errorf("after edit = %q", tg.last().text)
+	}
+
+	// The first one goes, so the edited one moves up. The new list shows it.
+	p.result.Changes = []food.Change{{Action: food.ActionDelete, EntryID: p.last.Entries[0].ID}}
+	b.onMessage(ctx, message(5, owner, "delete the first"))
+	if want := "− Cheese removed\n\n1. Cheese, 50g"; !strings.HasPrefix(tg.last().text, want) {
+		t.Errorf("after delete = %q", tg.last().text)
+	}
+
+	p.result.Changes = []food.Change{{Action: food.ActionEdit, EntryID: p.last.Entries[1].ID, Portion: 0.25}}
+	b.onMessage(ctx, message(6, owner, "1 quarter"))
+	if want := "✎ 1. Cheese, 25g"; !strings.HasPrefix(tg.last().text, want) {
+		t.Errorf("after moving up = %q", tg.last().text)
+	}
+}
+
+func TestReplyToOwnMessage(t *testing.T) {
+	b, _, p := setup(t)
+	meal := message(1, owner, "100g cheese")
+	b.onMessage(context.Background(), meal)
+
+	fix := message(2, owner, "half")
+	fix.ReplyTo = &meal
+	b.onMessage(context.Background(), fix)
+	if len(p.last.ReplyTo) != 1 || p.last.ReplyTo[0] != p.last.Entries[0].ID {
+		t.Errorf("reply targets = %v", p.last.ReplyTo)
 	}
 }
 

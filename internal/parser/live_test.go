@@ -51,6 +51,11 @@ func TestLive(t *testing.T) {
 	almonds := food.Entry{ID: 3, Name: "Almonds", WholeGrams: 25, Portion: 1, KcalPer100g: 579, ProteinPer100g: 21.2}
 	day := []food.Entry{cheese, pizza}
 
+	coffee := food.Entry{ID: 31, Name: "Кафе с мляко", WholeGrams: 200, Portion: 1, KcalPer100g: 66, ProteinPer100g: 1.5}
+	chicken := food.Entry{ID: 32, Name: "Пилешки гърди на скара", WholeGrams: 200, Portion: 1, KcalPer100g: 165, ProteinPer100g: 31}
+	salad := food.Entry{ID: 33, Name: "Руска салата", WholeGrams: 120, Portion: 1, KcalPer100g: 200, ProteinPer100g: 4}
+	lunch := []food.Entry{coffee, chicken, salad}
+
 	howMuch := &food.Pending{ID: 1, Text: "almonds", Changes: []food.Change{{Action: food.ActionAdd, Name: "Almonds",
 		KcalPer100g: 579, ProteinPer100g: 21.2, Source: food.SourceEstimate, Question: "How many almonds did you have?"}}}
 
@@ -111,6 +116,39 @@ func TestLive(t *testing.T) {
 		}},
 		{"edit by number", Request{Text: "number 3 was 40g", Entries: []food.Entry{almonds, pizza, cheese}}, "", func(r Result) bool {
 			return one(r, food.ActionEdit) && r.Changes[0].EntryID == cheese.ID && eaten(r.Changes[0]) == 40
+		}},
+		{"change number", Request{Text: "change 2 to 100 grams", Entries: lunch}, "", func(r Result) bool {
+			return one(r, food.ActionEdit) && r.Changes[0].EntryID == chicken.ID && eaten(r.Changes[0]) == 100
+		}},
+		{"change number, bulgarian", Request{Text: "промени 2 на 100 грама", Entries: lunch}, "", func(r Result) bool {
+			return one(r, food.ActionEdit) && r.Changes[0].EntryID == chicken.ID && eaten(r.Changes[0]) == 100
+		}},
+		{"number and share", Request{Text: "2 half", Entries: lunch}, "", func(r Result) bool {
+			return one(r, food.ActionEdit) && r.Changes[0].EntryID == chicken.ID && r.Changes[0].Portion == 0.5 && !hasGrams(r.Changes[0])
+		}},
+		{"number and grams", Request{Text: "2: 100g", Entries: lunch}, "", func(r Result) bool {
+			return one(r, food.ActionEdit) && r.Changes[0].EntryID == chicken.ID && eaten(r.Changes[0]) == 100
+		}},
+		{"share of named", Request{Text: "изядох само половината пиле", Entries: lunch}, "", func(r Result) bool {
+			return one(r, food.ActionEdit) && r.Changes[0].EntryID == chicken.ID && r.Changes[0].Portion == 0.5 && !hasGrams(r.Changes[0])
+		}},
+		{"weight of named", Request{Text: "пилешкото беше 100 грама", Entries: lunch}, "", func(r Result) bool {
+			return one(r, food.ActionEdit) && r.Changes[0].EntryID == chicken.ID && eaten(r.Changes[0]) == 100
+		}},
+		{"reply with grams", Request{Text: "100 грама", Entries: lunch, ReplyTo: []int64{chicken.ID}}, "", func(r Result) bool {
+			return one(r, food.ActionEdit) && r.Changes[0].EntryID == chicken.ID && eaten(r.Changes[0]) == 100
+		}},
+		{"named with amount adds", Request{Text: "100 грама пилешко", Entries: lunch}, "", func(r Result) bool {
+			return one(r, food.ActionAdd) && eaten(r.Changes[0]) == 100
+		}},
+		{"count is not a number", Request{Text: "2 eggs", Entries: lunch}, "", func(r Result) bool {
+			return one(r, food.ActionAdd) && near(eaten(r.Changes[0]), 110, 25)
+		}},
+		{"unknown number", Request{Text: "change 12 to 100 grams", Entries: lunch}, "", func(r Result) bool {
+			return len(r.Changes) == 0 && strings.Contains(r.Note, "12")
+		}},
+		{"unknown number, delete", Request{Text: "delete 7", Entries: lunch}, "", func(r Result) bool {
+			return len(r.Changes) == 0 && strings.Contains(r.Note, "7")
 		}},
 		{"delete and add", Request{Text: "delete the pizza, i had a 120g banana instead", Entries: day}, "", func(r Result) bool {
 			return len(r.Changes) == 2 && r.Changes[0].Action == food.ActionDelete && r.Changes[0].EntryID == 2 && eaten(r.Changes[1]) == 120

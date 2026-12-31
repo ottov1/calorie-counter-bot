@@ -30,6 +30,7 @@ If `photo_path` is set, read that image first. Never guess values you can't read
 - An amount or share without a food ("40 grams", "i ate half of it"), or "no, ...", corrects an existing entry.
 - The entry is the one the user names, or picks by its `number` ("delete 3", "number 2 was 40g"), else the one in `reply_to_entry_ids`, else the last in `todays_entries`.
 - `entry_id` is always the entry's `id`, never its `number`.
+- If no entry has the `number` the user picked ("change 12 to 100 grams"), return no changes and set `note` to e.g.: No entry 12 today.
 - Send only what changes. `portion` for a share of the original item, `eaten_grams` for an exact weight, `whole_grams` when the size of the item was wrong ("it was 32 cm, not 24": scale by area).
 - If the last entry is named `Unnamed` and the message is just a product name, it is the name of that entry: `edit` with `name` only.
 - If the entry was a different food ("no, just normal pretzels"), send the new `name`, nutrition and `source`, or `food_id`. If only the name changes ("this was Soleti"), send only `name`.
