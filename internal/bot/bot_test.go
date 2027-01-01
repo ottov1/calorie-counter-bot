@@ -271,6 +271,47 @@ func TestNumbersMatchToday(t *testing.T) {
 	}
 }
 
+func TestMealTotal(t *testing.T) {
+	label := food.Entry{ID: 1, Name: "Солети", WholeGrams: 100, Portion: 1, KcalPer100g: 370, ProteinPer100g: 12, Source: food.SourceSaved}
+	guess := food.Entry{ID: 2, Name: "Cheese", WholeGrams: 50, Portion: 1, KcalPer100g: 400, ProteinPer100g: 25, Source: food.SourceEstimate}
+
+	tests := []struct {
+		name  string
+		added []food.Entry
+		want  string
+	}{
+		{"one", []food.Entry{guess}, ""},
+		{"labels only", []food.Entry{label, label}, "\n= 740 kcal, 24g protein\n"},
+		{"with an estimate", []food.Entry{guess, label}, "\n= ~570 kcal, ~24g protein\n"},
+	}
+	for _, tt := range tests {
+		got := outcomeText(tracker.Outcome{Added: tt.added, Day: tracker.Day{Entries: tt.added}})
+		if tt.want == "" && strings.Contains(got, "= ") || !strings.Contains(got, tt.want) {
+			t.Errorf("%s: %q", tt.name, got)
+		}
+	}
+}
+
+func TestAmountHint(t *testing.T) {
+	old, stated, guessed := food.Entry{ID: 1}, food.Entry{ID: 2}, food.Entry{ID: 3, Assumed: "1 glass"}
+	day := tracker.Day{Entries: []food.Entry{old, stated, guessed}}
+
+	tests := []struct {
+		name  string
+		added []food.Entry
+		want  string
+	}{
+		{"stated", []food.Entry{stated}, ""},
+		{"guessed", []food.Entry{guessed}, fixHint},
+		{"one of several", []food.Entry{stated, guessed}, `Wrong amount? Write e.g. "3 half" or "3: 300g".`},
+	}
+	for _, tt := range tests {
+		if got := amountHint(tracker.Outcome{Added: tt.added, Day: day}); got != tt.want {
+			t.Errorf("%s: %q", tt.name, got)
+		}
+	}
+}
+
 func TestReplyToOwnMessage(t *testing.T) {
 	b, _, p := setup(t)
 	meal := message(1, owner, "100g cheese")

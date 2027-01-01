@@ -50,6 +50,7 @@ A new day starts at 02:00.`
 
 	nameHint = "What is it called? I'll remember it for next time."
 	fixHint  = `Wrong amount? Write e.g. "half" or "300g".`
+	fixOneOf = `Wrong amount? Write e.g. "%[1]d half" or "%[1]d: 300g".`
 
 	wholePortion = 1
 	smallAmount  = 10 // below this, show one decimal
@@ -89,12 +90,14 @@ func strangerText(userID int64) string {
 // A delete shifts the numbers, so then the whole list follows.
 func outcomeText(o tracker.Outcome) string {
 	var lines []string
-	hint, unnamed := false, false
+	unnamed := false
 
 	for _, e := range o.Added {
 		lines = append(lines, "+ "+numberedText(o.Day, e))
-		hint = hint || e.Assumed != ""
 		unnamed = unnamed || e.Name == food.Unnamed
+	}
+	if len(o.Added) > 1 {
+		lines = append(lines, mealText(o.Added))
 	}
 	for _, e := range o.Edited {
 		lines = append(lines, "✎ "+numberedText(o.Day, e))
@@ -110,8 +113,8 @@ func outcomeText(o tracker.Outcome) string {
 	if o.Note != "" {
 		lines = append(lines, "Note: "+o.Note)
 	}
-	if hint {
-		lines = append(lines, fixHint)
+	if hint := amountHint(o); hint != "" {
+		lines = append(lines, hint)
 	}
 	if unnamed {
 		lines = append(lines, nameHint)
@@ -133,10 +136,42 @@ func outcomeText(o tracker.Outcome) string {
 	return strings.Join(lines, "\n") + "\n\n" + totals
 }
 
-// numberedText puts the entry's /today number in front, for "change 2 to 100g".
+// mealText sums up food added together: "= ~730 kcal, ~17g protein".
+func mealText(added []food.Entry) string {
+	approx := ""
+	var kcal, protein float64
+
+	for _, e := range added {
+		kcal += e.Kcal()
+		protein += e.Protein()
+		approx = max(approx, approxMark(e)) // one estimate makes the sum an estimate
+	}
+
+	return fmt.Sprintf("= %s%s kcal, %s%sg protein", approx, number(kcal), approx, number(protein))
+}
+
+// amountHint says how to fix a guessed amount, or returns "". A bare "half" means
+// the latest entry, so among several foods the hint names a guessed one.
+func amountHint(o tracker.Outcome) string {
+	at := slices.IndexFunc(o.Added, func(e food.Entry) bool { return e.Assumed != "" })
+	if at < 0 {
+		return ""
+	}
+	if len(o.Added) == 1 {
+		return fixHint
+	}
+
+	return fmt.Sprintf(fixOneOf, numberOf(o.Day, o.Added[at]))
+}
+
+// numberedText puts the entry's number in front, for "change 2 to 100g".
 func numberedText(d tracker.Day, e food.Entry) string {
-	at := slices.IndexFunc(d.Entries, func(other food.Entry) bool { return other.ID == e.ID })
-	return fmt.Sprintf("%d. %s", at+1, entryText(e))
+	return fmt.Sprintf("%d. %s", numberOf(d, e), entryText(e))
+}
+
+// numberOf returns the entry's place in the /today list, starting at 1.
+func numberOf(d tracker.Day, e food.Entry) int {
+	return 1 + slices.IndexFunc(d.Entries, func(other food.Entry) bool { return other.ID == e.ID })
 }
 
 func weightText(kg float64) string {
@@ -231,12 +266,17 @@ func labelsText(labels []food.Saved) string {
 	return strings.Join(lines, "\n")
 }
 
-// entryText marks everything not based on a label with "~".
-func entryText(e food.Entry) string {
-	approx := "~"
+// approxMark returns "~" for everything not based on a label.
+func approxMark(e food.Entry) string {
 	if e.Source == food.SourceLabel || e.Source == food.SourceSaved {
-		approx = ""
+		return ""
 	}
+
+	return "~"
+}
+
+func entryText(e food.Entry) string {
+	approx := approxMark(e)
 
 	amount := number(e.Grams()) + "g"
 	if e.Portion != wholePortion {
